@@ -9,7 +9,7 @@ import 'package:reeltide/core.dart';
 /// Native-only smoke test. Use an isolated store and silent local test patterns.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await registerPlayer();
+  final version = await registerPlayer();
   final dir = Directory('${Directory.systemTemp.path}/tvbox-qa-stream');
   final result = File('${dir.path}/check.txt')..writeAsStringSync('');
   void log(Object msg) =>
@@ -20,6 +20,10 @@ Future<void> main() async {
   }
 
   FlutterError.onError = (e) => fail(e.toString());
+  if (!RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version)) {
+    fail('Invalid application version: $version');
+  }
+  log('OK version $version');
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   final files = {
     for (final f in dir.listSync().whereType<File>())

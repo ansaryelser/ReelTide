@@ -2,7 +2,7 @@ name: reeltide
 description: ReelTide, a Windows media player for TVBox subscriptions and live TV.
 repository: https://github.com/ansaryelser/ReelTide
 publish_to: none
-version: 0.2.1+3
+version: 0.2.2+4
 environment:
   sdk: ^3.11.0
 dependencies:

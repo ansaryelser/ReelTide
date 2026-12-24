@@ -20,6 +20,8 @@ try {
     $report = Get-Content -LiteralPath (Join-Path $dir 'check.txt')
     Write-Output $report
     if ($process.ExitCode -ne 0 -or $report[-1] -ne 'PASS') { throw 'Native playback test failed' }
+    $version = & (Join-Path $PSScriptRoot 'check-version.ps1')
+    if ($report -notcontains "OK version $version") { throw 'Application version mismatch' }
 } finally {
     Pop-Location
 }

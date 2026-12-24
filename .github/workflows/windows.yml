@@ -130,7 +130,9 @@ jobs:
 
           Extract the entire ZIP and run **ReelTide.exe**. On first launch, select **下载并继续** to download and verify the playback components (about 14 MB). The build is unsigned.
 
-          [使用说明](https://github.com/$repo/blob/$tag/README.md) · [English](https://github.com/$repo/blob/$tag/README.en.md) · [离线安装 / Offline setup](https://github.com/$repo/blob/$tag/docs/third-party.md)
+          [更新记录 / Changes](https://github.com/$repo/blob/$tag/CHANGELOG.md) · [使用说明](https://github.com/$repo/blob/$tag/README.md) · [English](https://github.com/$repo/blob/$tag/README.en.md) · [离线安装 / Offline setup](https://github.com/$repo/blob/$tag/docs/third-party.md)
+
+          ![映潮首页 · Demo catalog](https://raw.githubusercontent.com/$repo/$tag/docs/images/home.png)
           EOF
           gh release create "$tag" --repo "$repo" --verify-tag \
             --title "映潮 ReelTide $tag · Windows x64" \
