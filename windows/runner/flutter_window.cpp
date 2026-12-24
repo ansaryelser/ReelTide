@@ -50,7 +50,8 @@ bool FlutterWindow::OnCreate() {
           FreeLibrary(video);
           ready = true;
         }
-        result->Success();
+        // Flutter provides this value from pubspec.yaml at build time.
+        result->Success(flutter::EncodableValue(FLUTTER_VERSION));
       });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 

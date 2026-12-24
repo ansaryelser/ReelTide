@@ -44,16 +44,18 @@ Future<void> main() async {
   await startApplication();
 }
 
-Future<void> registerPlayer() async {
-  await const MethodChannel(
+Future<String> registerPlayer() async {
+  final version = await const MethodChannel(
     'reeltide/bootstrap',
-  ).invokeMethod<void>('registerPlugins');
+  ).invokeMethod<String>('registerPlugins');
   MediaKit.ensureInitialized();
+  return version?.split('+').first ?? '';
 }
 
 Future<void> startApplication() async {
+  final String version;
   try {
-    await registerPlayer();
+    version = await registerPlayer();
   } catch (e) {
     runApp(
       MaterialApp(
@@ -84,11 +86,12 @@ Future<void> startApplication() async {
     );
     return;
   }
-  runApp(const App());
+  runApp(App(version: version));
 }
 
 class App extends StatelessWidget {
-  const App({super.key});
+  const App({super.key, this.version = ''});
+  final String version;
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
@@ -141,7 +144,7 @@ class App extends StatelessWidget {
         ),
       ),
     ),
-    home: const Shell(),
+    home: Shell(version: version),
   );
 }
 

@@ -11,6 +11,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Flutter build failed' }
     }
     $source = Join-Path $project 'build\windows\x64\runner\Release'
+    & (Join-Path $PSScriptRoot 'check-version.ps1') -Executable (Join-Path $source 'ReelTide.exe') | Out-Null
     $stage = Join-Path $project ('build\package-' + [guid]::NewGuid().ToString('N'))
     $data = Join-Path $stage 'data'
     New-Item -ItemType Directory -Path $data -Force | Out-Null

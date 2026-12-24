@@ -1,7 +1,8 @@
 part of 'main.dart';
 
 class Shell extends StatefulWidget {
-  const Shell({super.key});
+  const Shell({super.key, this.version = ''});
+  final String version;
   @override
   State<Shell> createState() => _Shell();
 }
@@ -402,7 +403,10 @@ class _Shell extends State<Shell> {
             label: Text(busy ? '同步中…' : '同步配置'),
           ),
         ),
-        if (!narrow) ...[gap, label('v0.2.1', color: grey, size: 12)],
+        if (!narrow && widget.version.isNotEmpty) ...[
+          gap,
+          label('v${widget.version}', color: grey, size: 12),
+        ],
       ],
     ),
   );

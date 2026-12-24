@@ -111,8 +111,9 @@ void main() {
     tester.view.devicePixelRatio = 1;
     box.file = File('test.json');
     box.data = {};
-    await tester.pumpWidget(const App());
+    await tester.pumpWidget(const App(version: '1.2.3'));
     await tester.pumpAndSettle();
+    expect(find.text('v1.2.3'), findsOneWidget);
     for (final n in ['分类浏览', '聚合搜索', '电视直播', '收藏与历史', '影视源', '设置', '首页']) {
       await tester.tap(find.text(n).first);
       await tester.pumpAndSettle();
