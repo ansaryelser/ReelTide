@@ -11,7 +11,11 @@ import 'package:reeltide/core.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final version = await registerPlayer();
-  final dir = Directory('${Directory.systemTemp.path}/tvbox-qa-stream');
+  final dir = File(Platform.resolvedExecutable).parent.parent;
+  if (!dir.uri.pathSegments.contains('build') ||
+      !RegExp(r'reeltide-qa-[0-9a-f]{32}$').hasMatch(dir.path)) {
+    throw StateError('Run tool/check-player.ps1 to create test fixtures');
+  }
   final result = File('${dir.path}/check.txt')..writeAsStringSync('');
   void log(Object msg) =>
       result.writeAsStringSync('$msg\n', mode: FileMode.append, flush: true);

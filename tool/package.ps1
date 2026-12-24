@@ -16,22 +16,9 @@ try {
     $source = Join-Path $project 'build\windows\x64\runner\Release'
     & (Join-Path $PSScriptRoot 'check-version.ps1') -Executable (Join-Path $source 'ReelTide.exe') | Out-Null
     $stage = Join-Path $project ('build\package-' + [guid]::NewGuid().ToString('N'))
-    $data = Join-Path $stage 'data'
-    New-Item -ItemType Directory -Path $data -Force | Out-Null
-    # Ship only these binaries. The first-run screen fetches libmpv and ANGLE.
-    $binary = @(
-        'ReelTide.exe', 'flutter_windows.dll', 'media_kit_video_plugin.dll',
-        'media_kit_libs_windows_video_plugin.dll', 'volume_controller_plugin.dll'
-    )
-    foreach ($file in $binary) {
-        Copy-Item -LiteralPath (Join-Path $source $file) -Destination $stage
-    }
-    $native = Join-Path $source 'native_assets.json'
-    if (Test-Path -LiteralPath $native) { Copy-Item -LiteralPath $native -Destination $stage }
-    # The rest of data/ may contain personal subscriptions, history and API keys.
-    foreach ($asset in 'app.so', 'icudtl.dat', 'flutter_assets') {
-        Copy-Item -LiteralPath (Join-Path $source "data\$asset") -Destination $data -Recurse
-    }
+    $binary = @(& (Join-Path $PSScriptRoot 'stage-player.ps1') -Source $source -Destination $stage)
+    & $Dart tool/check_runtime.dart $stage
+    if ($LASTEXITCODE -ne 0) { throw 'Bundled playback runtime validation failed' }
     foreach ($doc in 'LICENSE', 'docs\START-HERE.txt', 'docs\third-party.md') {
         Copy-Item -LiteralPath $doc -Destination $stage
     }
@@ -68,7 +55,10 @@ try {
         $entries = $zip.Entries.FullName -replace '\\','/'
         $required = $binary + $guides + @($bridgeFiles | ForEach-Object { "tools/$_" }) + @(
             'data/app.so','data/icudtl.dat','data/flutter_assets/assets/public-sources.json',
-            'data/flutter_assets/NOTICES.Z', 'LICENSE', 'START-HERE.txt', 'third-party.md'
+            'data/flutter_assets/NOTICES.Z', 'LICENSE', 'START-HERE.txt', 'third-party.md',
+            'licenses/libmpv/BUILDINFO.txt', 'licenses/libmpv/mpv/Copyright',
+            'licenses/libmpv/ffmpeg/COPYING.LGPLv3', 'licenses/libmpv/ffmpeg/COPYING.GPLv3',
+            'licenses/ANGLE/LICENSE.txt', 'licenses/ANGLE/zlib-LICENSE.txt'
         )
         foreach ($file in $required) {
             if ($entries -notcontains $file) { throw "Missing file $file" }
@@ -83,11 +73,11 @@ try {
         }
     } finally { $zip.Dispose() }
     if ($VerifyCompanion) {
-        # Resolve hosts relative to the installed EXE, including paths with spaces.
+        # Recheck binaries and resolve hosts from the extracted ZIP, including spaces.
         $expanded = Join-Path $project ('build\portable test ' + [guid]::NewGuid().ToString('N'))
         [System.IO.Compression.ZipFile]::ExtractToDirectory($tmp, $expanded)
         & $Flutter test --no-pub --reporter expanded "--dart-define=PORTABLE_CHECK=$expanded" tool/package_test.dart
-        if ($LASTEXITCODE -ne 0) { throw 'Portable companion validation failed' }
+        if ($LASTEXITCODE -ne 0) { throw 'Portable package validation failed' }
     }
     Copy-Item -LiteralPath $tmp -Destination $output -Force
     $hash = (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash

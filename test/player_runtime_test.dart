@@ -1,74 +1,85 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reeltide/main.dart';
 import 'package:reeltide/player_runtime.dart';
 
-class _FakeRuntime extends PlayerRuntime {
-  _FakeRuntime() : super(Directory.systemTemp);
-  int attempts = 0;
-
-  @override
-  Future<void> install(SetupProgress update) async {
-    attempts++;
-    update('下载 libmpv', .5);
-    if (attempts == 1) {
-      throw const FormatException('Invalid checksum');
-    }
-  }
-}
-
 void main() {
-  testWidgets('首次启动需要确认，校验失败时可重试', (tester) async {
-    final runtime = _FakeRuntime();
-    var launches = 0;
+  testWidgets('仅在组件异常时提示完整解压，重试不会重复启动', (tester) async {
+    final pending = Completer<void>();
+    var attempts = 0;
     await tester.pumpWidget(
-      PlayerSetup(runtime, () async {
-        launches++;
+      PlayerRepair('缺少或无法读取 libmpv-2.dll', () async {
+        attempts++;
+        await pending.future;
       }),
     );
-    expect(runtime.attempts, 0);
-    expect(find.text('下载并继续'), findsOneWidget);
-    await tester.tap(find.text('下载并继续'));
-    await tester.pumpAndSettle();
-    expect(launches, 0);
-    expect(find.textContaining('校验失败'), findsOneWidget);
+    expect(find.textContaining('libmpv-2.dll'), findsOneWidget);
+    expect(find.textContaining('整个 ZIP'), findsOneWidget);
+    expect(find.textContaining('下载'), findsNothing);
+    expect(attempts, 0);
     await tester.tap(find.text('重试'));
     await tester.pump();
-    expect(runtime.attempts, 2);
-    expect(launches, 1);
+    expect(attempts, 1);
+    await tester.tap(find.text('正在检查'));
+    expect(attempts, 1);
+    pending.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('重试'), findsOneWidget);
   });
 
-  test('完整目录不联网，不改写用户配置', () async {
-    final folder = await Directory.systemTemp.createTemp('ReelTide-local-');
-    addTearDown(() => folder.delete(recursive: true));
-    final runtime = PlayerRuntime(folder);
-    expect(runtime.ready, isFalse);
-    final profile = File('${folder.path}/tvbox.json')..writeAsStringSync('{}');
-    for (final item in playerBundles.expand((b) => b.files)) {
-      File('${folder.path}/$item').writeAsStringSync('fixture');
+  late Directory folder;
+  File library(String name) => File('${folder.path}/$name');
+
+  setUp(() {
+    folder = Directory.systemTemp.createTempSync('ReelTide 播放组件 ');
+    addTearDown(() => folder.deleteSync(recursive: true));
+  });
+
+  test('完整目录可直接启动，允许替换动态库，也不会更改配置', () {
+    final profile = library('tvbox.json')..writeAsStringSync('{}');
+    for (final name in [...playerLibraries, 'media_kit_video_plugin.dll']) {
+      library(name).writeAsStringSync('fixture');
     }
-    expect(runtime.ready, isTrue);
-    await runtime.install((_, _) => fail('Should not download existing files'));
+    final dll = File(playerLibraryPath(folder));
+    expect(
+      FileSystemEntity.identicalSync(dll.path, library(mpvLibrary).path),
+      isTrue,
+    );
+    dll.writeAsStringSync('compatible alternative');
+    expect(playerLibraryPath(folder), dll.path);
     expect(profile.readAsStringSync(), '{}');
+    expect(folder.listSync(), hasLength(playerLibraries.length + 2));
   });
 
-  test('同长度错误内容在解压前被拦截', () async {
-    final folder = await Directory.systemTemp.createTemp('ReelTide-hash-');
-    addTearDown(() => folder.delete(recursive: true));
-    final archive = File('${folder.path}/fixture.7z')
-      ..writeAsBytesSync([1, 2, 3]);
-    final bundle = (
-      name: 'fixture',
-      url: 'https://example.invalid/file.7z',
-      bytes: 3,
-      digest: '0' * 64,
-      files: ['example.dll'],
+  test('缺少、空白和同名目录均可识别，补齐后原地重试', () {
+    for (final name in [...playerLibraries, 'media_kit_video_plugin.dll']) {
+      library(name).writeAsStringSync('fixture');
+    }
+    library('libEGL.dll').deleteSync();
+    library('libGLESv2.dll').writeAsStringSync('');
+    final invalid = library('zlib.dll')..deleteSync();
+    Directory(invalid.path).createSync();
+    expect(
+      () => playerLibraryPath(folder),
+      throwsA(
+        isA<FileSystemException>().having(
+          (e) => e.message,
+          'message',
+          allOf(
+            contains('libEGL.dll'),
+            contains('libGLESv2.dll'),
+            contains('zlib.dll'),
+            isNot(contains(mpvLibrary)),
+          ),
+        ),
+      ),
     );
-    await expectLater(
-      PlayerRuntime.extractVerified(bundle, archive, folder),
-      throwsA(isA<FormatException>()),
-    );
-    expect(folder.listSync(), hasLength(1));
+    Directory(invalid.path).deleteSync();
+    for (final name in playerLibraries) {
+      library(name).writeAsStringSync('fixture');
+    }
+    expect(playerLibraryPath(folder), endsWith(mpvLibrary));
   });
 }

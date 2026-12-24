@@ -10,3 +10,4 @@ windows/flutter/generated_* text eol=lf
 *.ico binary
 *.jpg binary
 *.webp binary
+windows/licenses/** text eol=lf

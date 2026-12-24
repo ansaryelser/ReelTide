@@ -34,8 +34,8 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib")
-# The portable package installs the native player on first launch. Allow the
-# Flutter setup screen to run before the video plugin resolves its imports.
+# Allow Flutter to explain how to restore a partially extracted package
+# before Windows tries to load the video plugin and its dependencies.
 target_link_libraries(${BINARY_NAME} PRIVATE delayimp)
 target_link_options(${BINARY_NAME} PRIVATE "/DELAYLOAD:media_kit_video_plugin.dll")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")

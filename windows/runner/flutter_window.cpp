@@ -27,7 +27,7 @@ bool FlutterWindow::OnCreate() {
   if (!flutter_controller_->engine() || !flutter_controller_->view()) {
     return false;
   }
-  // Register only when Dart has finished preparing the playback runtime.
+  // Let Dart check the local DLLs before loading the video plugin.
   auto* engine = flutter_controller_->engine();
   flutter::MethodChannel<flutter::EncodableValue> bootstrap(
       engine->messenger(), "reeltide/bootstrap",

@@ -1,48 +1,25 @@
 part of 'main.dart';
 
-/// A standalone first-run screen. No subscription is opened before setup.
-class PlayerSetup extends StatefulWidget {
-  const PlayerSetup(this.runtime, this.onReady, {super.key});
-  final PlayerRuntime runtime;
-  final Future<void> Function() onReady;
+/// Only a damaged or incomplete installation should show this screen.
+class PlayerRepair extends StatefulWidget {
+  const PlayerRepair(this.message, this.onRetry, {super.key});
+  final String message;
+  final Future<void> Function() onRetry;
 
   @override
-  State<PlayerSetup> createState() => _PlayerSetupState();
+  State<PlayerRepair> createState() => _PlayerRepairState();
 }
 
-class _PlayerSetupState extends State<PlayerSetup> {
+class _PlayerRepairState extends State<PlayerRepair> {
   bool busy = false;
-  String stage = '', error = '';
-  double fraction = 0;
 
-  Future<void> install() async {
+  Future<void> retry() async {
     if (busy) return;
-    setState(() {
-      error = '';
-      busy = true;
-      fraction = 0;
-      stage = '准备下载';
-    });
+    setState(() => busy = true);
     try {
-      await widget.runtime.install((text, value) {
-        if (!mounted || stage == text && value - fraction < .005) return;
-        setState(() {
-          stage = text;
-          fraction = value;
-        });
-      });
-      if (mounted) await widget.onReady();
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        busy = false;
-        error = switch (e) {
-          FileSystemException() => '无法写入文件，请将应用解压到可写目录。',
-          ProcessException() => '无法解压组件。请安装 7-Zip 后重试，或按 START-HERE.txt 离线安装。',
-          FormatException() => '组件校验失败，已停止安装。请重新下载。',
-          _ => '无法下载组件，请检查 GitHub 连接后重试，或参考包内的离线安装说明。',
-        };
-      });
+      await widget.onRetry();
+    } finally {
+      if (mounted) setState(() => busy = false);
     }
   }
 
@@ -52,9 +29,7 @@ class _PlayerSetupState extends State<PlayerSetup> {
     title: '映潮 ReelTide',
     theme: ThemeData(
       fontFamily: 'Microsoft YaHei UI',
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: blue,
-      ).copyWith(primary: blue),
+      colorScheme: ColorScheme.fromSeed(seedColor: blue),
       scaffoldBackgroundColor: const Color(0xfff5f8fc),
     ),
     home: Scaffold(
@@ -62,7 +37,7 @@ class _PlayerSetupState extends State<PlayerSetup> {
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: SizedBox(
-            width: 490,
+            width: 510,
             child: panel(
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -78,47 +53,30 @@ class _PlayerSetupState extends State<PlayerSetup> {
                       label('映潮 ReelTide', bold: true, size: 18),
                     ],
                   ),
-                  const SizedBox(height: 26),
-                  label('准备播放组件', size: 24, bold: true),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: 24),
+                  label('播放组件无法启动', size: 24, bold: true),
+                  gap,
+                  SelectableText(widget.message, style: TextStyle(color: grey)),
+                  gap,
                   label(
-                    '首次使用需要从 GitHub 下载 libmpv 和 ANGLE（约 14 MB）。应用会校验 SHA-256，并将缺少的文件放入当前目录。',
-                    color: grey,
+                    '播放组件已包含在便携包中。请将整个 ZIP 解压到新的可写目录，再运行其中的 ReelTide.exe。若已在当前目录补齐文件，可直接重试。',
                     size: 14,
                   ),
                   const SizedBox(height: 24),
-                  if (busy) ...[
-                    Row(
-                      children: [
-                        Expanded(child: label(stage, color: blue)),
-                        label('${(fraction * 100).floor()}%', color: grey),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    LinearProgressIndicator(
-                      value: fraction,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                  ] else ...[
-                    if (error.isNotEmpty) ...[
-                      label(error, color: Colors.red.shade800),
+                  Row(
+                    children: [
+                      FilledButton.icon(
+                        onPressed: busy ? null : retry,
+                        icon: const Icon(Icons.refresh, size: 19),
+                        label: Text(busy ? '正在检查' : '重试'),
+                      ),
                       gap,
+                      TextButton(
+                        onPressed: () => SystemNavigator.pop(),
+                        child: const Text('退出'),
+                      ),
                     ],
-                    Row(
-                      children: [
-                        FilledButton.icon(
-                          onPressed: install,
-                          icon: const Icon(Icons.download_rounded, size: 19),
-                          label: Text(error.isEmpty ? '下载并继续' : '重试'),
-                        ),
-                        gap,
-                        TextButton(
-                          onPressed: () => SystemNavigator.pop(),
-                          child: const Text('退出'),
-                        ),
-                      ],
-                    ),
-                  ],
+                  ),
                 ],
               ),
               pad: 32,

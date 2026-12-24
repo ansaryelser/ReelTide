@@ -6,6 +6,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reeltide/core.dart';
 
+import 'check_runtime.dart' show verifyPlayerBundle;
+
 void main() {
   const root = String.fromEnvironment('PORTABLE_CHECK');
   test('压缩包保留依赖许可并且没有个人数据', () async {
@@ -20,7 +22,19 @@ void main() {
       );
     }
     expect(File('$root/data/tvbox.json').existsSync(), isFalse);
-    expect(File('$root/libmpv-2.dll').existsSync(), isFalse);
+    expect(
+      File('$root/media_kit_libs_windows_video_plugin.dll').existsSync(),
+      isFalse,
+    );
+  });
+
+  test('解压后可离线验证并加载包内播放库', () async {
+    if (root.isEmpty) throw StateError('Use package.ps1 -VerifyCompanion');
+    await verifyPlayerBundle(Directory(root));
+    final doc = await File('$root/third-party.md').readAsString();
+    expect(doc, contains('LGPL-3.0-or-later'));
+    expect(doc, contains('sources.tar.xz'));
+    expect(File('$root/data/tvbox.json').existsSync(), isFalse);
   });
   test('从解压后的目录配对、检索、解析并撤销，配套工具能够正常退出', () async {
     if (root.isEmpty) throw StateError('Use package.ps1 -VerifyCompanion');

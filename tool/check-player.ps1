@@ -2,8 +2,8 @@ param([string]$Flutter = 'flutter')
 $ErrorActionPreference = 'Stop'
 Push-Location (Resolve-Path (Join-Path $PSScriptRoot '..'))
 try {
-    $dir = Join-Path $env:TEMP 'tvbox-qa-stream'
-    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $dir = Join-Path (Join-Path $PWD 'build') ('reeltide-qa-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $dir | Out-Null
     $mp4 = Join-Path $dir 'test.mp4'
     $hls = Join-Path $dir 'vod.m3u8'
     & ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=320x180:rate=24 -t 10 -an -g 48 -c:v libx264 -movflags +faststart $mp4
@@ -25,7 +25,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Time-shifted fixture failed' }
     & $Flutter build windows --debug --target tool/playback_check.dart
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-    $process = Start-Process -FilePath '.\build\windows\x64\runner\Debug\ReelTide.exe' -WindowStyle Hidden -PassThru
+    $stage = Join-Path $dir 'player'
+    & (Join-Path $PSScriptRoot 'stage-player.ps1') -Source 'build\windows\x64\runner\Debug' -Destination $stage -DebugBuild | Out-Null
+    $process = Start-Process -FilePath (Join-Path $stage 'ReelTide.exe') -WindowStyle Hidden -PassThru -WorkingDirectory $stage
     if (!$process.WaitForExit(180000)) {
         $process.Kill()
         throw 'Native playback test timed out'

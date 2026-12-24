@@ -1,36 +1,29 @@
 映潮 ReelTide  ·  Windows x64
 https://github.com/ansaryelser/ReelTide
 
-将整个 ZIP 解压到可写目录，双击 ReelTide.exe。首次启动点击「下载并继续」，
-应用会从 GitHub 下载并验证 libmpv 与 ANGLE。无需管理员权限。
+将整个 ZIP 解压到可写目录，双击 ReelTide.exe。包内已有 libmpv 和 ANGLE。
+首次启动无需下载播放组件，也无需安装 7-Zip。许可和对应源码见 third-party.md。
+若文件缺失，请重新完整解压到新目录，避免混用旧版 DLL。
 缺少 MSVCP140.dll 或 VCRUNTIME140.dll 时，请安装 Microsoft Visual C++ x64 运行库。
 https://aka.ms/vs/17/release/vc_redist.x64.exe
-
-若系统解压工具不支持 7z，可从 https://www.7-zip.org/ 安装 7-Zip 到默认位置再重试。
-无法联网时，可在其他设备按 third-party.md 中的地址下载两个压缩包，核对 SHA-256，
-将文件清单中的 7 个 DLL 解压到 ReelTide.exe 同级目录。重新启动应用即可。
-请勿从陌生 DLL 下载站获取文件。
 
 内置示例订阅会访问第三方站点，可在「设置 → 配置源」停用或删除。
 按 Ctrl + K 搜索，播放时按 L 打开侧栏，F 切换全屏，Esc 返回。
 操作与配置示例见 docs/usage.md 和 docs/sources.md。tools 中的配套服务为可选工具。
 插件拥有当前系统账号权限。仅在核验代码后手动启动，先阅读 docs/devices.md。
-升级前请备份 data/tvbox.json。文件可能包含订阅地址、历史和明文密钥，请勿分享。
+升级时先关闭旧版，备份并复制 data/tvbox.json 到新目录的 data 文件夹。
+此文件可能包含订阅地址、历史和明文密钥，请勿分享。
 
 Extract the entire ZIP to a writable directory and run ReelTide.exe.
-Select 下载并继续 (Download and continue) to install the playback components
-from their upstream GitHub releases. No administrator rights are required.
-If Windows reports a missing MSVCP140.dll or VCRUNTIME140.dll, install the
-Microsoft Visual C++ x64 runtime from the Microsoft link above.
-
-If Windows cannot extract 7z files, install 7-Zip from https://www.7-zip.org/
-in its default location and retry.
-For offline setup, download both archives listed in third-party.md on another
-computer. Verify their SHA-256 hashes, extract the seven listed DLLs next to
-ReelTide.exe, and launch it again.
+The ZIP includes libmpv and ANGLE. No player download or 7-Zip installation
+is required. See third-party.md for licenses and corresponding source.
+If files are missing, extract a fresh copy to a new directory. Do not mix DLLs
+from different versions. If Windows reports a missing MSVCP140.dll or
+VCRUNTIME140.dll, install the Microsoft Visual C++ x64 runtime linked above.
 
 The sample subscription contacts third-party sites. Disable or remove it under
-设置 → 配置源 (Settings → Sources). Back up data/tvbox.json before upgrading.
+设置 → 配置源 (Settings → Sources). Close the old version, back up data/tvbox.json
+and copy it to the new data folder before launching the new version.
 It can contain private URLs, history and plain-text credentials.
 Press Ctrl + K to search, L for the player panel, F for full screen and Esc to go back.
 See docs/usage.md for controls and docs/sources.md for examples. The companion

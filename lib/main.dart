@@ -69,19 +69,15 @@ void toast(Object msg) => messenger.currentState
   );
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final runtime = PlayerRuntime(File(Platform.resolvedExecutable).parent);
-  if (!runtime.ready) {
-    runApp(PlayerSetup(runtime, startApplication));
-    return;
-  }
   await startApplication();
 }
 
 Future<String> registerPlayer() async {
+  final library = playerLibraryPath(File(Platform.resolvedExecutable).parent);
   final version = await const MethodChannel(
     'reeltide/bootstrap',
   ).invokeMethod<String>('registerPlugins');
-  MediaKit.ensureInitialized();
+  MediaKit.ensureInitialized(libmpv: library);
   return version?.split('+').first ?? '';
 }
 
@@ -91,16 +87,9 @@ Future<void> startApplication() async {
     version = await registerPlayer();
   } catch (e) {
     runApp(
-      MaterialApp(
-        debugShowCheckedModeBanner: false,
-        home: Scaffold(
-          body: Center(
-            child: SelectableText(
-              '播放组件无法启动，请将完整压缩包解压到新的可写目录后重试。\n$e',
-              textAlign: TextAlign.center,
-            ),
-          ),
-        ),
+      PlayerRepair(
+        e is FileSystemException ? e.message : '加载播放组件失败 · $e',
+        startApplication,
       ),
     );
     return;
