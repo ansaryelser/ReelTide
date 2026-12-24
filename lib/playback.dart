@@ -3,7 +3,8 @@ part of 'core.dart';
 /// Cross-site identity is limited to known alternatives. A title alone never
 /// transfers a user's progress to another work.
 bool compatibleWork(J a, J b) {
-  if (normalized(a) != normalized(b) || normalized(a).isEmpty) return false;
+  final name = normalized(a);
+  if (name.isEmpty || name != normalized(b)) return false;
   for (final field in ['vod_year', 'vod_season', 'vod_douban_id']) {
     final x = str(a[field]), y = str(b[field]);
     if (x.isNotEmpty && y.isNotEmpty && x != '0' && y != '0' && x != y) {
@@ -18,6 +19,12 @@ bool compatibleWork(J a, J b) {
 
 bool sameWork(J a, J b) {
   if (!compatibleWork(a, b)) return false;
+  final external = _idField(a, 'vod_douban_id');
+  if (external.isNotEmpty &&
+      external == _idField(b, 'vod_douban_id') &&
+      _idField(a, 'vod_season') == _idField(b, 'vod_season')) {
+    return true;
+  }
   final ids = {
     uid(a),
     for (final alt in maps(a['alternates']))
@@ -72,21 +79,61 @@ int? exactEpisode(List<Episode> entries, String name) {
 /// Only count numbers observed in a playlist. Do not synthesize intermediate
 /// episodes from the highest number, or treat trailers as episodes.
 List<int> catalogueNumbers(Iterable<Line> routes, {int? total}) {
-  final found = <int>{};
-  for (final l in routes) {
-    final counts = <int, int>{};
-    for (final e in l.episodes) {
-      final n = int.tryParse(episodeKey(e.name));
-      if (n != null && n > 0 && (total == null || n <= total)) {
-        counts[n] = (counts[n] ?? 0) + 1;
-      }
-    }
-    found.addAll(counts.keys.where((n) => counts[n] == 1));
-  }
-  return found.toList()..sort();
+  final list = routes.toList();
+  return _catalogue(
+    list,
+    Iterable<int>.generate(list.length),
+    null,
+    total,
+  ).keys.toList();
 }
 
 typedef PlayTarget = ({int line, int index});
+
+/// One vote per site even if it publishes duplicate quality tracks. Omit
+/// only isolated, unsupported jumps far above an established sequence.
+/// Manual per-line selection still exposes the original playlist.
+Map<int, PlayTarget> _catalogue(
+  List<Line> routes,
+  Iterable<int> order,
+  List<String>? sources,
+  int? total,
+) {
+  final targets = <int, PlayTarget>{};
+  final voters = <int, Set<String>>{};
+  for (final l in order) {
+    final unique = <int, int?>{};
+    for (final (i, episode) in routes[l].episodes.indexed) {
+      final n = int.tryParse(episodeKey(episode.name));
+      if (n == null || n <= 0 || total != null && n > total) continue;
+      unique[n] = unique.containsKey(n) ? null : i;
+    }
+    final site = sources?[l] ?? '$l';
+    for (final pair in unique.entries) {
+      if (pair.value == null) continue;
+      targets[pair.key] ??= (line: l, index: pair.value!);
+      (voters[pair.key] ??= <String>{}).add(site);
+    }
+  }
+  final sorted = targets.keys.toList()..sort();
+  final result = <int, PlayTarget>{};
+  int previous = 0;
+  for (final (i, n) in sorted.indexed) {
+    final isolated = i + 1 >= sorted.length || sorted[i + 1] - n > 2;
+    final gap = n - previous;
+    if (total == null &&
+        result.length >= 2 &&
+        voters[n]!.length == 1 &&
+        isolated &&
+        gap > 12 &&
+        gap * 2 > previous) {
+      continue;
+    }
+    result[n] = targets[n]!;
+    previous = n;
+  }
+  return result;
+}
 
 class RouteStats {
   int starts = 0, failures = 0, stalls = 0;
@@ -150,26 +197,16 @@ class RoutePlan {
   final List<String> keys;
   final String work;
   final RouteMemory memory;
-  RoutePlan(this.routes, this.keys, this.work, this.memory)
-    : assert(routes.length == keys.length);
+  final List<String>? sources;
+  RoutePlan(this.routes, this.keys, this.work, this.memory, {this.sources})
+    : assert(routes.length == keys.length),
+      assert(sources == null || sources.length == routes.length);
 
   /// Build the numbered catalogue in one pass per line. Keep non-numeric
   /// extras available in the per-line view instead of mixing them into totals.
   List<PlayTarget> catalogue(int preferred, {int? total}) {
-    final entries = <int, PlayTarget>{};
-    for (final l in [preferred, ...ranked().where((i) => i != preferred)]) {
-      final local = <int, int?>{};
-      for (final (i, entry) in routes[l].episodes.indexed) {
-        final n = int.tryParse(episodeKey(entry.name));
-        if (n == null || n <= 0 || total != null && n > total) continue;
-        local[n] = local.containsKey(n) ? null : i;
-      }
-      for (final e in local.entries) {
-        if (e.value != null) entries[e.key] ??= (line: l, index: e.value!);
-      }
-    }
-    final order = entries.keys.toList()..sort();
-    return [for (final n in order) entries[n]!];
+    final order = [preferred, ...ranked().where((i) => i != preferred)];
+    return _catalogue(routes, order, sources, total).values.toList();
   }
 
   List<int> ranked() {
@@ -202,17 +239,29 @@ class RoutePlan {
     return null;
   }
 
-  PlayTarget? adjacent(int line, int index, int delta, {bool pinned = false}) {
+  PlayTarget? adjacent(
+    int line,
+    int index,
+    int delta, {
+    bool pinned = false,
+    bool automatic = false,
+    int? total,
+  }) {
     final list = routes[line].episodes;
     final key = episodeKey(list[index].name);
     final n = int.tryParse(key);
     final se = _seasonEpisode.firstMatch(key);
     if (n != null || se != null) {
-      final next = n != null
-          ? '${n + delta}'
-          : 's${se![1]}e${int.parse(se[2]!) + delta}';
+      final number = n ?? int.tryParse(se![2]!);
+      if (number == null ||
+          number + delta < 1 ||
+          automatic && total != null && number + delta > total) {
+        return null;
+      }
+      final next = n != null ? '${n + delta}' : 's${se![1]}e${number + delta}';
       return find(next, prefer: line, pinned: pinned);
     }
+    if (automatic) return null;
     final i = index + delta;
     return i >= 0 && i < list.length ? (line: line, index: i) : null;
   }

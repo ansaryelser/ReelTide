@@ -39,6 +39,26 @@ class _Detail extends State<Detail> {
     super.dispose();
   }
 
+  List<PlayTarget> _episodes = const [];
+  (int, int, int, int)? _catalogueKey;
+  List<PlayTarget> get catalogue {
+    if (ls.isEmpty) return const [];
+    final total = number(v['vod_total'], 0, max: 100000);
+    final key = (serial, ls.length, line, total);
+    if (_catalogueKey != key) {
+      final plan = RoutePlan(
+        ls,
+        [for (final (i, l) in ls.indexed) routeKey(owners[i], l)],
+        workKey(v),
+        routeMemory,
+        sources: [for (final owner in owners) str(owner['site']['uid'])],
+      );
+      _episodes = plan.catalogue(line, total: total > 0 ? total : null);
+      _catalogueKey = key;
+    }
+    return _episodes;
+  }
+
   void chooseLine(int index, {bool preserve = false}) {
     if (ls.isEmpty) return;
     final before = preserve ? eps[episode].name : str(previous?['episode']);
@@ -78,6 +98,24 @@ class _Detail extends State<Detail> {
       );
     }
     chooseLine(best < 0 ? 0 : best);
+    if (selectedLine) return;
+    final chapters = catalogue;
+    if (chapters.length >= 2) {
+      if (previous == null) {
+        line = chapters.first.line;
+        episode = chapters.first.index;
+      }
+      final selected = chapters.indexOf((line: line, index: episode));
+      chunk = selected < 0
+          ? 0
+          : (reverse ? chapters.length - 1 - selected : selected) ~/ chunkSize;
+    } else if (previous == null) {
+      episode =
+          exactEpisode(eps, '1') ??
+          exactEpisode(eps, '正片') ??
+          eps.indexWhere((e) => e.name == '正片').clamp(0, eps.length - 1);
+      chunk = (reverse ? eps.length - 1 - episode : episode) ~/ chunkSize;
+    }
   }
 
   Future<void> load(J item, {bool force = false}) async {
@@ -99,7 +137,15 @@ class _Detail extends State<Detail> {
       description = clean(v['vod_content']);
     });
     try {
-      final loaded = await box.details(item, force: force, scope: operation);
+      final loaded = await box.details(
+        {
+          ...item,
+          if (widget.video['_subject'] is J)
+            '_subject': widget.video['_subject'],
+        },
+        force: force,
+        scope: operation,
+      );
       if (!mounted || id != serial) return;
       v = loaded;
     } catch (e) {
@@ -341,16 +387,7 @@ class _Detail extends State<Detail> {
 
   @override
   Widget build(BuildContext context) {
-    final total = number(v['vod_total'], 0, max: 100000);
-    final plan = RoutePlan(
-      ls,
-      [for (final (i, l) in ls.indexed) routeKey(owners[i], l)],
-      workKey(v),
-      routeMemory,
-    );
-    final numbers = ls.isEmpty
-        ? <PlayTarget>[]
-        : plan.catalogue(line, total: total > 0 ? total : null);
+    final numbers = catalogue;
     final isSeries = numbers.length >= 2;
     final allEpisodes = !selectedLine && isSeries;
     final grid = allEpisodes

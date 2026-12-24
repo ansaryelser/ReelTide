@@ -89,12 +89,23 @@ class _Watch extends State<Watch> {
     work,
     routeMemory,
   );
-  PlayTarget? adjacent(int delta) =>
-      plan.adjacent(line, index, delta, pinned: pinned);
+  PlayTarget? adjacent(int delta, {bool automatic = false}) {
+    final total = number(widget.video?['vod_total'], 0, max: 100000);
+    return plan.adjacent(
+      line,
+      index,
+      delta,
+      pinned: pinned,
+      automatic: automatic,
+      total: total > 0 ? total : null,
+    );
+  }
+
   final parsers = [for (final s in box.active) ...maps(s['parses'])];
   J? parser;
   String url = '', error = '', status = '';
   int generation = 0;
+  bool renderReady = false;
   bool ready = false, started = false, opening = false;
   int lastWritten = -1;
   double speed = 1, effectiveSpeed = 1;
@@ -190,6 +201,11 @@ class _Watch extends State<Watch> {
   bool valid(int id) => mounted && generation == id;
   void routesAdded() {
     if (!mounted) return;
+    final next = nextMedia;
+    if (next != null && adjacent(1, automatic: true) != next.target) {
+      nextMedia = null;
+      preloadAfter = 0;
+    }
     setState(() {});
     if (!pinned && canRecover && error.isNotEmpty) {
       final next = alternate();
@@ -201,6 +217,16 @@ class _Watch extends State<Watch> {
   void initState() {
     super.initState();
     widget.updates?.addListener(routesAdded);
+    unawaited(
+      controller.waitUntilFirstFrameRendered.then(
+        (_) {
+          if (mounted) renderReady = true;
+        },
+        onError: (_) {
+          if (mounted && !started && ready) failed(PlayFailure.decode);
+        },
+      ),
+    );
     lifecycle = AppLifecycleListener(
       onExitRequested: () async {
         save();
@@ -291,7 +317,9 @@ class _Watch extends State<Watch> {
           !state.tracks.video.any((t) => real(t.id)) &&
           state.tracks.audio.any((t) => real(t.id));
       if ((!audioOnly &&
-              ((state.width ?? 0) <= 0 || (state.height ?? 0) <= 0)) ||
+              (!renderReady ||
+                  (state.width ?? 0) <= 0 ||
+                  (state.height ?? 0) <= 0)) ||
           !state.playing ||
           state.buffering) {
         return;
@@ -330,7 +358,7 @@ class _Watch extends State<Watch> {
     }
     if (cues.atEnd(seconds, duration) &&
         box.data['auto'] != false &&
-        adjacent(1) != null) {
+        adjacent(1, automatic: true) != null) {
       complete();
       return;
     }
@@ -350,14 +378,14 @@ class _Watch extends State<Watch> {
     if (finished || live) return;
     finished = true;
     save(completed: true);
-    final next = adjacent(1);
+    final next = adjacent(1, automatic: true);
     if (next != null && box.data['auto'] != false) {
       open(next.line, next.index);
     }
   }
 
   Future<void> prepareNext() async {
-    final next = adjacent(1);
+    final next = adjacent(1, automatic: true);
     if (next == null) {
       preloadAfter = lastPosition + 2000;
       return;
@@ -376,7 +404,11 @@ class _Watch extends State<Watch> {
         scope: op,
         qualities: choices,
       );
-      if (!op.cancelled && valid(id) && active && !player.state.buffering) {
+      if (!op.cancelled &&
+          valid(id) &&
+          active &&
+          !player.state.buffering &&
+          adjacent(1, automatic: true) == next) {
         nextMedia = NextMedia(next, entry.url, media, choices);
       }
     } catch (_) {

@@ -110,6 +110,53 @@ void main() {
       expect(box.data['history'], hasLength(2));
     },
   );
+  test('孤立高集号按站点去重，保留独立站点佐证、明确总数和长剧的连续片段', () {
+    final l1 = line('一', ['1', '2', '3', '1080', '第4集预告']);
+    final l2 = line('二', ['EP3', 'EP2', 'EP1', '1080']);
+    final p = RoutePlan(
+      [l1, l2],
+      ['a', 'b'],
+      'work',
+      RouteMemory(),
+      sources: ['一站', '一站'],
+    );
+    expect(p.catalogue(0), hasLength(3));
+    expect(p.catalogue(0, total: 1080), hasLength(4));
+    expect(
+      RoutePlan(
+        [l1, l2],
+        ['a', 'b'],
+        'work',
+        RouteMemory(),
+        sources: ['一站', '二站'],
+      ).catalogue(0),
+      hasLength(4),
+    );
+    expect(
+      catalogueNumbers([
+        line('长剧', ['1', '2', '801', '802', '803', '804']),
+      ]),
+      [1, 2, 801, 802, 803, 804],
+    );
+    expect(l1.episodes.last.name, '第4集预告');
+  });
+  test('自动连播与预取不会将花絮、预告、不同季或超出已知总数的记录当作正片', () {
+    final p = RoutePlan(
+      [
+        line('单片', ['正片', '预告']),
+        line('电视剧', ['S02E05', 'S02E06', 'S03E01']),
+      ],
+      ['a', 'b'],
+      'example',
+      RouteMemory(),
+    );
+    expect(p.adjacent(0, 0, 1, automatic: true), isNull);
+    expect(p.adjacent(0, 0, 1), (line: 0, index: 1));
+    expect(p.adjacent(1, 0, 1, automatic: true, total: 5), isNull);
+    expect(p.adjacent(1, 0, 1, automatic: true, total: 6), (line: 1, index: 1));
+    expect(p.adjacent(1, 1, 1, automatic: true, total: 6), isNull);
+  });
+
   test('one reconnect for transient errors, no loops for permanent errors', () {
     final r = RetryBudget();
     expect(r.allowReconnect(0, PlayFailure.offline), isTrue);
