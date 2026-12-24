@@ -2,6 +2,8 @@
 *.dart text eol=lf
 *.md text eol=lf
 *.ps1 text eol=crlf
+# Flutter writes these files with LF even on Windows.
+windows/flutter/generated_* text eol=lf
 *.png binary
 *.ico binary
 *.jpg binary
