@@ -113,7 +113,8 @@ class _SpotlightState extends State<_Spotlight> {
         if (!mounted) return;
         final known = <String>{};
         for (final item in maps(feed['list'])) {
-          if (extraClip(item) ||
+          if (item['folder'] == true ||
+              extraClip(item) ||
               !web(str(item['vod_pic'])) ||
               !known.add(normalized(item))) {
             continue;

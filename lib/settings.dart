@@ -256,6 +256,12 @@ class _Settings extends State<Settings> {
                   color: grey,
                   size: 12,
                 ),
+                if (s['warnings'] is List)
+                  label(
+                    '${s['warnings'].length} 个子订阅不可用',
+                    color: Colors.deepOrange,
+                    size: 12,
+                  ),
               ],
             ),
           ),

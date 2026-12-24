@@ -289,7 +289,9 @@ class NextMedia {
   final String input;
   final DateTime created;
   final ResolvedMedia media;
-  NextMedia(this.target, this.input, this.media) : created = DateTime.now();
+  final Variants variants;
+  NextMedia(this.target, this.input, this.media, [this.variants = const {}])
+    : created = DateTime.now();
   bool matches(PlayTarget t, String url, DateTime now) =>
       t == target &&
       url == input &&

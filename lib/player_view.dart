@@ -856,6 +856,14 @@ class _PlayerViewState extends State<_PlayerView> {
                 fit: fit,
                 pauseUponEnteringBackgroundMode: false,
               ),
+              if (s.started && player.state.width == null)
+                const Center(
+                  child: Icon(
+                    Icons.graphic_eq_rounded,
+                    size: 58,
+                    color: Colors.white54,
+                  ),
+                ),
               if (s.adjusting || s.error.isNotEmpty)
                 const ColoredBox(color: Colors.black),
               if (!mini &&
@@ -1130,6 +1138,25 @@ class _PlayerViewState extends State<_PlayerView> {
               ),
           ],
         ),
+        if (s.variants.isNotEmpty)
+          ExpansionTile(
+            dense: true,
+            title: label('播放线路画质', bold: true),
+            children: [
+              for (final e in s.variants.entries)
+                ListTile(
+                  title: label(e.key, max: 1),
+                  selected: s.selected == e.value,
+                  onTap: () => s.chooseQuality(e.key),
+                ),
+            ],
+          )
+        else if (s.url.toLowerCase().contains('.m3u8'))
+          setting(
+            s.readingQuality ? '正在读取画质…' : '读取可用画质',
+            Icons.high_quality_outlined,
+            s.readQuality,
+          ),
         textTracks.subtitles(),
         setting('外部播放', Icons.open_in_new_rounded, s.external),
         setting('复制播放地址', Icons.link_rounded, copyLink),

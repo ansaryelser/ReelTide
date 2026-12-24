@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:crypto/crypto.dart' show sha256;
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/services.dart';
@@ -7,8 +8,11 @@ import 'package:html/parser.dart' as html;
 import 'package:xml/xml.dart';
 import 'package:lpinyin/lpinyin.dart';
 
+part 'adapters.dart';
 part 'broadcast.dart';
+part 'bundles.dart';
 part 'guide.dart';
+part 'media_links.dart';
 part 'comments.dart';
 part 'playback.dart';
 part 'requests.dart';
@@ -115,6 +119,21 @@ J libraryEntry(J v) {
         },
     ];
   }
+  for (final item in [result, ...maps(result['alternates'])]) {
+    final site = item['site'];
+    if (site is J) {
+      item['site'] = <String, dynamic>{
+        for (final k in [
+          'uid',
+          'source',
+          'key',
+          'name',
+          if (site['source'] == null) 'api',
+        ])
+          if (site[k] != null) k: site[k],
+      };
+    }
+  }
   return result;
 }
 
@@ -124,10 +143,18 @@ class Box {
   List<J> get sources => maps(data['sources']);
   List<J> get active => sources.where((s) => s['enabled'] != false).toList();
   List<J> get sites => [
+    for (final s in maps(data['mySites']))
+      {
+        ...s,
+        'source': 'user',
+        'uid': jsonEncode(['user', str(s['key'])]),
+        'manual': true,
+      },
     for (final s in active)
       for (final a in maps(s['sites']))
         {
           ...a,
+          'manual': false,
           'uid': jsonEncode([s['path'], a['key'] ?? a['api']]),
           'source': s['path'],
           'name': a['name'] ?? a['key'] ?? a['api'],
@@ -136,13 +163,23 @@ class Box {
   List<J> get enabled => sites
       .where(
         (s) =>
-            web(str(s['api'])) &&
+            siteIssue(s) == null &&
             !(data['disabled'] as List? ?? []).contains(s['uid']),
       )
       .toList();
-  List<J> get cms => enabled.where((s) => s['rules'] == null).toList();
+  List<J> get cms => enabled
+      .where(
+        (s) =>
+            classify(s) != SiteKind.html || str(s['rules']?['home']).isNotEmpty,
+      )
+      .toList();
   List<J> get sections {
-    final result = <J>[];
+    final result = <J>[
+      for (final s in cms.where(
+        (e) => e['manual'] == true && e['home'] == true,
+      ))
+        {'title': s['name'], 'site': s},
+    ];
     for (final src in active) {
       final ss = cms.where((a) => a['source'] == src['path']);
       final cfg = src['tvboxDesktop'];
@@ -282,7 +319,7 @@ class Box {
         : web(path)
         ? await get(path)
         : await File(path).readAsString();
-    final obj = parseConfig(txt, path);
+    final obj = await subscription(txt, path);
     final list = sources;
     final i = list.indexWhere((s) => s['path'] == (old ?? path));
     if (old != null && i < 0) return;
@@ -443,21 +480,8 @@ class Box {
     bool force = false,
   }) async {
     scope?.check();
-    final rules = site['rules'];
-    final template = rules is J && str(rules['search']).isNotEmpty
-        ? str(rules['search'])
-        : str(site['api']);
-    final url = rules is J && ids.isNotEmpty
-        ? ids
-        : cmsUrl(template, {
-            'ac': categories ? 'list' : 'detail',
-            'pg': '$pg',
-            if (wd.isNotEmpty) 'wd': wd,
-            if (t.isNotEmpty) 't': t,
-            if (ids.isNotEmpty) 'ids': ids,
-          });
-    if (!web(url)) throw Exception('无效地址');
-    final key = jsonEncode([site['uid'], url, rules]);
+    final req = FeedRequest(wd, t, ids, pg, categories);
+    final key = jsonEncode([site['uid'] ?? site['api'], req.query, categories]);
     final now = DateTime.now();
     final cached = _cache.remove(key);
     if (cached != null) {
@@ -478,11 +502,9 @@ class Box {
     final epoch = _epoch;
     late final Future<J> future;
     Future<J> run() async {
-      final raw = await get(url, scope: scope);
+      final result = await _feed(site, req, scope);
       scope?.check();
-      final obj = rules is J
-          ? parseHtml(raw, url, rules, ids.isNotEmpty)
-          : parseCms(raw);
+      final obj = result.data, url = result.base;
       obj['list'] = [
         for (final v in maps(obj['list']))
           if (title(v).isNotEmpty && str(v['vod_id']).isNotEmpty)
@@ -493,8 +515,10 @@ class Box {
               'vod_pic': absolute(url, v['vod_pic']),
             },
       ];
-      if (_epoch == epoch && _loading[key] == future && raw.length <= 1500000) {
-        final size = raw.length * 2;
+      if (_epoch == epoch &&
+          _loading[key] == future &&
+          result.length <= 1500000) {
+        final size = result.length * 2;
         while (_cache.isNotEmpty &&
             (_size + size > 10000000 || _cache.length >= 48)) {
           _size -= _cache.remove(_cache.keys.first)!.size;
@@ -560,49 +584,13 @@ class Box {
     J? video,
     String flag, {
     RequestScope? scope,
-  }) async {
-    scope?.check();
-    final url = await resolve(episode.url, parser, scope: scope);
-    return (url: url, headers: headers(url));
-  }
+    Variants? qualities,
+  }) => _links(episode, parser, video, flag, scope, qualities);
 
   Future<Channels> channels(J source) async => (await broadcast(source)).groups;
 
-  Future<String> resolve(String url, J? parser, {RequestScope? scope}) async {
-    if (!web(url)) throw Exception('仅支持 HTTP(S) 地址');
-    if (parser != null) {
-      final base = str(parser['url']);
-      final enc = Uri.encodeComponent(url);
-      final res = jsonDecode(
-        await get(
-          base.contains('{url}') ? base.replaceAll('{url}', enc) : base + enc,
-          scope: scope,
-        ),
-      );
-      final value = res is J
-          ? (res['url'] ??
-                (res['data'] is J ? res['data']['url'] : res['data']))
-          : res;
-      final u = str(value);
-      if (!web(u)) throw Exception('解析未返回有效播放地址');
-      return u;
-    }
-    if (RegExp(
-      r'\.(m3u8|mp4|flv|ts|mkv|mpd|webm|mov)([?#]|$)',
-      caseSensitive: false,
-    ).hasMatch(url)) {
-      return url;
-    }
-    if (RegExp(r'\.html?([?#]|$)|/play/', caseSensitive: false).hasMatch(url)) {
-      final page = (await get(url, scope: scope)).replaceAll(r'\/', '/');
-      final match = RegExp(
-        r'''https?://[^'"\s<>]+?\.(?:m3u8|mp4|flv)(?:\?[^'"\s<>]*)?''',
-        caseSensitive: false,
-      ).firstMatch(page);
-      if (match != null) return match[0]!;
-    }
-    return url;
-  }
+  Future<String> resolve(String url, J? parser, {RequestScope? scope}) async =>
+      (await media((name: '', url: url), parser, null, '', scope: scope)).url;
 }
 
 /// Strip comments only outside JSON strings so that protocols and fragments
@@ -692,6 +680,8 @@ J parseConfig(String raw, String origin) {
         'pic': ['pic', 'vodPic', 'image'],
         'remarks': ['remarks', 'vodRemarks', 'note'],
         'search': ['search', 'searchUrl'],
+        'home': ['home', 'homeUrl'],
+        'category': ['category', 'categoryUrl'],
         'detailName': ['detailName'],
         'detailContent': ['detailContent', 'content'],
         'playList': ['playList', 'playFrom'],
@@ -702,7 +692,9 @@ J parseConfig(String raw, String origin) {
             .where((v) => v.isNotEmpty)
             .firstOrNull;
         if (value != null) {
-          rules[e.key] = e.key == 'search' ? url(value) : value;
+          rules[e.key] = const ['search', 'home', 'category'].contains(e.key)
+              ? url(value)
+              : value;
         }
       }
     }
@@ -711,6 +703,9 @@ J parseConfig(String raw, String origin) {
       'name': str(s['name']).isEmpty ? key : str(s['name']),
       'key': key,
       'api': api,
+      if (s['ext'] is String &&
+          RegExp(r'^(\/|\.\.?\/)').hasMatch(str(s['ext'])))
+        'ext': url(s['ext']),
       'rules': rules.isEmpty ? null : rules,
     });
   }
@@ -721,7 +716,11 @@ J parseConfig(String raw, String origin) {
       final l = entry is String ? <String, dynamic>{'url': entry} : entry;
       if (l is! J) continue;
       if (web(url(l['url'])) || maps(l['channels']).isNotEmpty) {
-        lives.add({...l, 'url': url(l['url'])});
+        lives.add({
+          ...l,
+          'url': url(l['url']),
+          if (l['epg'] != null) 'epg': url(l['epg']),
+        });
       }
     }
   }
@@ -862,6 +861,7 @@ J parseHtml(String raw, String url, J r, bool detail) {
 typedef Episode = ({String name, String url});
 typedef Line = ({String name, List<Episode> episodes});
 List<Line> lines(J v) {
+  final opaque = v['site'] is J && usesPlayApi(v['site']);
   final names = str(v['vod_play_from']).split(r'$$$');
   final groups = str(v['vod_play_url']).split(r'$$$');
   final result = <Line>[];
@@ -870,7 +870,7 @@ List<Line> lines(J v) {
     for (final s in g.split('#')) {
       final k = web(s) ? -1 : s.indexOf(r'$');
       final url = s.substring(k + 1).trim();
-      if (web(url)) {
+      if (web(url) || opaque && url.isNotEmpty) {
         eps.add((
           name: k <= 0 ? '第 ${eps.length + 1} 集' : s.substring(0, k).trim(),
           url: url,
@@ -932,7 +932,9 @@ List<J> mergeVideos(Iterable<J> items, {bool merge = true}) {
   for (final v in items) {
     final id = uid(v);
     if (!ids.add(id)) continue;
-    final key = merge && normalized(v).isNotEmpty ? normalized(v) : id;
+    final key = merge && v['folder'] != true && normalized(v).isNotEmpty
+        ? normalized(v)
+        : id;
     final candidates = groups[key] ??= [];
     final group = candidates
         .where(

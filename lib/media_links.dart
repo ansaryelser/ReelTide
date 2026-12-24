@@ -1,0 +1,227 @@
+part of 'core.dart';
+
+typedef Variants = Map<String, ResolvedMedia>;
+
+bool usesPlayApi(J site) =>
+    const {SiteKind.remote, SiteKind.cat}.contains(classify(site));
+
+Map<String, String> returnedHeaders(dynamic value) {
+  if (value is String) {
+    try {
+      return requestHeaders(jsonDecode(value));
+    } on FormatException {
+      return requestHeaders({
+        for (final line in const LineSplitter().convert(value))
+          if (line.contains(':'))
+            line.split(':').first: line.substring(line.indexOf(':') + 1),
+      });
+    }
+  }
+  return requestHeaders(value);
+}
+
+String pickMediaPage(String raw, String base) {
+  final page = raw.replaceAll(r'\/', '/');
+  final document = html.parse(page);
+  for (final element in document.querySelectorAll(
+    'video[src],video source[src],audio[src],audio source[src],source[src]',
+  )) {
+    final link = absolute(base, element.attributes['src']);
+    if (link.isNotEmpty) return link;
+  }
+  final match = RegExp(
+    r'''https?://[^'"\s<>]+?\.(?:m3u8|mp4|mkv|mpd|flv|webm|ts)(?:\?[^'"\s<>]*)?''',
+    caseSensitive: false,
+  ).firstMatch(page);
+  if (match != null) return match[0]!.replaceAll('&amp;', '&');
+  throw const FormatException('页面没有可识别的公开媒体地址');
+}
+
+Variants hlsQualities(String raw, String url, Map<String, String> headers) {
+  final result = <String, ResolvedMedia>{};
+  String? label;
+  for (final row in const LineSplitter().convert(raw)) {
+    final line = row.trim();
+    if (line.startsWith('#EXT-X-STREAM-INF:')) {
+      final attrs = _attributes(line);
+      final height = str(attrs['resolution']).split('x').last;
+      final bitrate = int.tryParse(str(attrs['bandwidth']));
+      label = [
+        if (height.isNotEmpty) '${height}p',
+        if (bitrate != null) '${bitrate ~/ 1000} kb/s',
+      ].join(' · ');
+    } else if (label != null && line.isNotEmpty && !line.startsWith('#')) {
+      final u = absolute(url, line);
+      if (web(u)) {
+        final same = Uri.parse(url).origin == Uri.parse(u).origin;
+        final k = label.isEmpty || result.containsKey(label)
+            ? '画质 ${result.length + 1}'
+            : label;
+        result[k] = (url: u, headers: same ? headers : <String, String>{});
+      }
+      label = null;
+    }
+  }
+  return result;
+}
+
+extension PlaybackLinks on Box {
+  Future<ResolvedMedia> _links(
+    Episode ep,
+    J? parser,
+    J? video,
+    String flag,
+    RequestScope? scope,
+    Variants? qualities,
+  ) async {
+    scope?.check();
+    final site = video?['site'] is J
+        ? video!['site'] as J
+        : <String, dynamic>{};
+    final kind = classify(site);
+    var url = ep.url;
+    var extra = <String, String>{};
+    var parse = false, declared = false;
+    String? playerPage;
+    void unpack(dynamic response, String base) {
+      if (response is String && response.trimLeft().startsWith('{')) {
+        response = jsonDecode(response);
+      }
+      final wrapped = response is J
+          ? response
+          : <String, dynamic>{'url': response};
+      final J body = wrapped['data'] is J
+          ? {...wrapped, ...wrapped['data']}
+          : wrapped;
+      final dynamic value = body['url'] ?? body['urls'] ?? body['data'];
+      extra = {
+        ...returnedHeaders(body['header'] ?? body['headers']),
+        ...requestHeaders({
+          'User-Agent': body['ua'],
+          'Referer': body['referer'],
+        }),
+      };
+      declared = body.containsKey('parse') || body.containsKey('jx');
+      parse = str(body['parse']) == '1' || str(body['jx']) == '1';
+      if (web(str(body['playUrl']))) playerPage = str(body['playUrl']);
+      final candidates = <String, String>{};
+      void add(String label, dynamic raw) {
+        final path = str(raw);
+        final u = web(path)
+            ? path
+            : path.startsWith('/')
+            ? absolute(base, path)
+            : '';
+        if (!web(u)) return;
+        final name = label.isEmpty ? '画质 ${candidates.length + 1}' : label;
+        candidates[name] = u;
+      }
+
+      if (value is List) {
+        for (int i = 0; i < value.length; i++) {
+          final entry = value[i];
+          if (entry is J) {
+            add(
+              str(entry['name'] ?? entry['label'] ?? entry['quality']),
+              entry['url'],
+            );
+          } else if (!web(str(entry)) &&
+              i + 1 < value.length &&
+              web(str(value[i + 1]))) {
+            add(str(entry), value[++i]);
+          } else {
+            add('', entry);
+          }
+        }
+      } else if (value is J) {
+        value.forEach((k, v) => add(k, v));
+      } else {
+        add('', value);
+      }
+      if (candidates.isEmpty) {
+        throw const FormatException('播放接口未返回可用的 HTTP(S) 地址');
+      }
+      url = candidates.values.first;
+      if (!parse && candidates.length > 1) {
+        for (final option in candidates.entries) {
+          qualities?[option.key] = (
+            url: option.value,
+            headers: {...headers(option.value), ...extra},
+          );
+        }
+      }
+    }
+
+    if (usesPlayApi(site) && !(site['direct'] == true && web(url))) {
+      final base = siteBase(site);
+      final cat = kind == SiteKind.cat;
+      final endpoint = cat
+          ? appendEndpoint(base, 'play')
+          : cmsUrl(base, {
+              'play': url,
+              'flag': flag,
+              if (str(site['ext']).isNotEmpty)
+                'extend': site['ext'] is String
+                    ? str(site['ext'])
+                    : jsonEncode(site['ext']),
+            });
+      final response = await get(
+        endpoint,
+        scope: scope,
+        extra: siteHeaders(site, endpoint),
+        post: cat
+            ? {
+                'id': url,
+                'flag': flag,
+                'flags': [flag],
+              }
+            : null,
+      );
+      unpack(jsonDecode(response), endpoint);
+    } else if (!web(url)) {
+      throw const FormatException('仅支持 HTTP(S) 地址');
+    }
+    scope?.check();
+    if (parser == null && parse && playerPage == null) {
+      parser = active.expand((source) => maps(source['parses'])).where((p) {
+        final valid = p['flags'] ?? (p['ext'] is J ? p['ext']['flag'] : null);
+        return valid is! List || valid.isEmpty || valid.contains(flag);
+      }).firstOrNull;
+    }
+    if (parser != null) {
+      final base = str(parser['url']);
+      if (!web(base)) throw const FormatException('解析接口地址无效');
+      final encoded = Uri.encodeComponent(url);
+      final endpoint = base.contains('{url}')
+          ? base.replaceAll('{url}', encoded)
+          : base + encoded;
+      final raw = await get(
+        endpoint,
+        scope: scope,
+        extra: returnedHeaders(parser['header'] ?? parser['headers']),
+      );
+      if (raw.trimLeft().startsWith('<')) {
+        url = pickMediaPage(raw, endpoint);
+        extra = {};
+      } else {
+        unpack(jsonDecode(raw), endpoint);
+      }
+    } else if (parse && playerPage != null) {
+      final page = playerPage! + Uri.encodeComponent(url);
+      url = pickMediaPage(await get(page, scope: scope), page);
+    } else if (parse ||
+        !declared &&
+            RegExp(
+              r'\.html?([?#]|$)|/play/',
+              caseSensitive: false,
+            ).hasMatch(url) &&
+            !mediaFile(Uri.parse(url).path)) {
+      url = pickMediaPage(await get(url, scope: scope, extra: extra), url);
+    }
+    if (!web(url)) throw const FormatException('播放地址无效');
+    return (
+      url: url,
+      headers: {...headers(url), ...siteHeaders(site, url), ...extra},
+    );
+  }
+}

@@ -57,12 +57,24 @@ class _PosterCard extends State<PosterCard> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  AnimatedScale(
-                    scale: active ? 1.045 : 1,
-                    duration: const Duration(milliseconds: 160),
-                    curve: Curves.easeOut,
-                    child: poster(v),
-                  ),
+                  if (v['folder'] == true)
+                    ColoredBox(
+                      color: pale,
+                      child: Center(
+                        child: Icon(
+                          Icons.folder_rounded,
+                          color: blue,
+                          size: 62,
+                        ),
+                      ),
+                    )
+                  else
+                    AnimatedScale(
+                      scale: active ? 1.045 : 1,
+                      duration: const Duration(milliseconds: 160),
+                      curve: Curves.easeOut,
+                      child: poster(v),
+                    ),
                   if (remarks.isNotEmpty)
                     Positioned(
                       left: 0,

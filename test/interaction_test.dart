@@ -364,6 +364,32 @@ void main() {
     }, _Network()),
   );
   testWidgets(
+    '添加手动站点，可限制搜索且不影响订阅同步',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      await app(t);
+      await click(t, '影视源');
+      await click(t, '添加站点');
+      await t.enterText(find.widgetWithText(TextField, '站点名称'), '档案室');
+      await t.enterText(
+        find.widgetWithText(TextField, '服务根地址'),
+        'https://example.invalid/files',
+      );
+      await click(t, '允许搜索');
+      await click(t, '保存站点');
+      expect(box.sites, hasLength(3));
+      expect(box.sites.first['name'], '档案室');
+      expect(classify(box.sites.first), SiteKind.alist);
+      expect(searchSites(box.enabled, SearchRange.all, ''), hasLength(2));
+      expect(box.sections, hasLength(2));
+      await t.tap(find.byTooltip('管理站点'));
+      await t.pumpAndSettle();
+      await click(t, '移除站点');
+      await click(t, '确认');
+      expect(box.sites, hasLength(2));
+      expect(t.takeException(), isNull);
+    }, _Network()),
+  );
+  testWidgets(
     '启用与停用影视源后首页栏目立即刷新',
     (t) => HttpOverrides.runWithHttpOverrides(() async {
       await app(t);

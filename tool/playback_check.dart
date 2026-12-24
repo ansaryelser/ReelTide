@@ -34,6 +34,16 @@ Future<void> main() async {
     try {
       final name = r.uri.pathSegments.last;
       final resp = r.response;
+      if (name == 'master.m3u8') {
+        resp.headers.contentType = ContentType.parse(
+          'application/vnd.apple.mpegurl',
+        );
+        resp.write(
+          '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1100000,RESOLUTION=320x180\nvod.m3u8\n',
+        );
+        await resp.close();
+        return;
+      }
       final bytes = files[name];
       if (bytes == null) {
         resp.statusCode = 404;
@@ -310,6 +320,24 @@ Future<void> main() async {
     }
     state.changeSpeed(1.75);
     await until('rate selected', () => player.state.rate == 1.75);
+    source.add((
+      name: '清晰度',
+      episodes: [(name: 'EP01', url: '$origin/master.m3u8')],
+    ));
+    await state.open(source.length - 1, 0, restart: true);
+    await until(
+      'master playlist',
+      () => state.started && state.line == source.length - 1,
+    );
+    await state.readQuality();
+    if (state.variants.length != 2) {
+      fail('no quality selection');
+    }
+    state.chooseQuality('180p · 1100 kb/s');
+    await until(
+      'select variant',
+      () => state.started && state.url == '$origin/vod.m3u8',
+    );
     final sample = await decodeProbe(
       (url: '$origin/test.mp4', headers: {}),
       scope: RequestScope(),

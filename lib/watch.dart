@@ -118,6 +118,46 @@ class _Watch extends State<Watch> {
       finished = false,
       fromStart = false;
   NextMedia? nextMedia;
+  Variants variants = {};
+  ResolvedMedia? selected;
+  bool readingQuality = false;
+  Future<void> readQuality() async {
+    final output = selected;
+    if (output == null || readingQuality) return;
+    final id = generation;
+    setState(() => readingQuality = true);
+    try {
+      final playlist = await box.get(
+        output.url,
+        extra: output.headers,
+        scope: resolveScope,
+        limit: 1024 * 1024,
+      );
+      if (!valid(id)) return;
+      final choices = hlsQualities(playlist, output.url, output.headers);
+      if (choices.isEmpty) {
+        toast('此列表未提供多档画质');
+        return;
+      }
+      setState(() => variants = {'自动': output, ...choices});
+    } catch (e) {
+      if (valid(id)) toast(friendly(e));
+    } finally {
+      if (valid(id)) setState(() => readingQuality = false);
+    }
+  }
+
+  void chooseQuality(String name) {
+    final value = variants[name];
+    if (value == null || value == selected) return;
+    open(
+      line,
+      index,
+      resume: started ? lastPosition ~/ 1000 : resumeTarget,
+      quality: value,
+    );
+  }
+
   RequestScope? preloadScope, resolveScope;
   int preloadAfter = 0, preloadAttempts = 0;
   void cancelPreload() {
@@ -227,8 +267,13 @@ class _Watch extends State<Watch> {
     }
     if (!started) {
       final state = player.state;
-      if ((state.width ?? 0) <= 0 ||
-          (state.height ?? 0) <= 0 ||
+      bool real(String id) => id != 'auto' && id != 'no';
+      final audioOnly =
+          position.inMilliseconds >= 600 &&
+          !state.tracks.video.any((t) => real(t.id)) &&
+          state.tracks.audio.any((t) => real(t.id));
+      if ((!audioOnly &&
+              ((state.width ?? 0) <= 0 || (state.height ?? 0) <= 0)) ||
           !state.playing ||
           state.buffering) {
         return;
@@ -304,15 +349,17 @@ class _Watch extends State<Watch> {
     final id = generation;
     final entry = routes[next.line].episodes[next.index];
     try {
+      final choices = <String, ResolvedMedia>{};
       final media = await box.media(
         entry,
         parser,
         origin(next.line),
         routes[next.line].name,
         scope: op,
+        qualities: choices,
       );
       if (!op.cancelled && valid(id) && active && !player.state.buffering) {
-        nextMedia = NextMedia(next, entry.url, media);
+        nextMedia = NextMedia(next, entry.url, media, choices);
       }
     } catch (_) {
       if (valid(id) && !op.cancelled) preloadAttempts++;
@@ -435,6 +482,7 @@ class _Watch extends State<Watch> {
     bool restart = false,
     int? resume,
     String? notice,
+    ResolvedMedia? quality,
   }) async {
     if (!mounted ||
         l < 0 ||
@@ -466,6 +514,10 @@ class _Watch extends State<Watch> {
     if (!automatic) retries.reset();
     retries.tried.add(l);
     final cached = nextMedia;
+    final choices = quality == null ? <String, ResolvedMedia>{} : variants;
+    selected = null;
+    variants = {};
+    readingQuality = false;
     nextMedia = null;
     final item = routes[l].episodes[i];
     final prev = live ? null : box.find('history', widget.video!);
@@ -498,27 +550,35 @@ class _Watch extends State<Watch> {
       if (!valid(id)) return;
       await player.stop();
       if (!valid(id)) return;
-      final media = live
-          ? (
-              url: item.url,
-              headers: {
-                ...box.headers(item.url),
-                ...?tuner?.current.headers[item.url],
-              },
-            )
-          : !automatic &&
-                cached != null &&
-                cached.matches((line: l, index: i), item.url, DateTime.now())
-          ? cached.media
-          : await box.media(
-              item,
-              pickedParser,
-              origin(l),
-              routes[l].name,
-              scope: op,
-            );
+      final reusable =
+          !automatic &&
+          cached != null &&
+          cached.matches((line: l, index: i), item.url, DateTime.now());
+      if (reusable && quality == null) choices.addAll(cached.variants);
+      final media =
+          quality ??
+          (live
+              ? (
+                  url: item.url,
+                  headers: {
+                    ...box.headers(item.url),
+                    ...?tuner?.current.headers[item.url],
+                  },
+                )
+              : reusable
+              ? cached.media
+              : await box.media(
+                  item,
+                  pickedParser,
+                  origin(l),
+                  routes[l].name,
+                  scope: op,
+                  qualities: choices,
+                ));
       if (!valid(id)) return;
       url = media.url;
+      selected = media;
+      variants = choices;
       await player.open(
         Media(
           url,
@@ -567,6 +627,9 @@ class _Watch extends State<Watch> {
 
   Future<void> external() async {
     try {
+      if (!web(url.isEmpty ? ep.url : url)) {
+        throw const FormatException('请先取得可播放的网址');
+      }
       final path = str(box.data['external']);
       final exe = [
         path,

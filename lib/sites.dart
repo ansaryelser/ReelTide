@@ -81,6 +81,53 @@ class _Sites extends State<Sites> {
     });
   }
 
+  Future<void> configure([J? site]) async {
+    final result = await showDialog<J>(
+      context: context,
+      builder: (_) => _SourceForm(site),
+    );
+    if (!mounted || result == null) return;
+    final before = box.data['mySites'];
+    final entries = maps(before)..removeWhere((e) => e['key'] == result['key']);
+    box.data['mySites'] = [result, ...entries];
+    if (!saveChanges()) {
+      box.data['mySites'] = before;
+      return;
+    }
+    widget.refresh();
+    if (site != null) results.remove(site['uid']);
+    setState(() {});
+  }
+
+  Future<void> removeSite(J site) async {
+    if (!await confirm(context, '移除自定义站点「${site['name']}」？') || !mounted) {
+      return;
+    }
+    final before = box.data['mySites'];
+    box.data['mySites'] = maps(before)
+      ..removeWhere((s) => s['key'] == site['key']);
+    if (!saveChanges()) {
+      box.data['mySites'] = before;
+      return;
+    }
+    widget.refresh();
+    results.remove(site['uid']);
+    setState(() {});
+  }
+
+  void browse(J site) {
+    if (classify(site) == SiteKind.alist) {
+      Navigator.push<void>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => _LibraryFolder(site, str(site['root'])),
+        ),
+      );
+    } else {
+      context.findAncestorStateOfType<_Shell>()?.go(1, site: site['uid']);
+    }
+  }
+
   void change(J s, bool on) {
     final before = box.data['disabled'];
     final set = <String>{...(before as List? ?? []).whereType<String>()};
@@ -126,7 +173,7 @@ class _Sites extends State<Sites> {
 
       filtered.sort((a, b) => latency(a).compareTo(latency(b)));
     }
-    final targets = filtered.where((s) => web(str(s['api']))).toList();
+    final targets = filtered.where((s) => siteIssue(s) == null).toList();
     return Padding(
       padding: const EdgeInsets.all(24),
       child: Column(
@@ -140,6 +187,8 @@ class _Sites extends State<Sites> {
                   '${active.length} 个启用  ·  ${list.length} 个站点  ·  ${results.values.where((r) => r.ok).length} 个测试正常',
                 ),
               ),
+              btn('添加站点', busy ? null : () => configure(), icon: Icons.add),
+              gap,
               if (busy)
                 btn(
                   '停止  $done / $total',
@@ -216,9 +265,10 @@ class _Sites extends State<Sites> {
                       final s = filtered[i];
                       final id = s['uid'];
                       final test = results[id];
-                      final supported = web(str(s['api']));
+                      final issue = siteIssue(s);
+                      final supported = issue == null;
                       final message = !supported
-                          ? '不支持此接口类型'
+                          ? issue
                           : testing.contains(id)
                           ? '正在请求…'
                           : test == null
@@ -245,7 +295,7 @@ class _Sites extends State<Sites> {
                                     max: 1,
                                   ),
                                   label(
-                                    '${s["rules"] == null ? "CMS" : "网页规则"}  ·  ${s["api"]}',
+                                    '${classify(s).label}  ·  ${shortEndpoint(s)}',
                                     color: grey,
                                     max: 1,
                                     size: 12,
@@ -264,6 +314,33 @@ class _Sites extends State<Sites> {
                               ),
                             ),
                             gap,
+                            if (active.contains(id) &&
+                                box.cms.any((entry) => entry['uid'] == id))
+                              IconButton(
+                                tooltip: '浏览此站',
+                                onPressed: () => browse(s),
+                                icon: const Icon(
+                                  Icons.folder_open_rounded,
+                                  size: 19,
+                                ),
+                              ),
+                            if (s['manual'] == true)
+                              PopupMenuButton<String>(
+                                tooltip: '管理站点',
+                                onSelected: (value) => value == 'edit'
+                                    ? configure(s)
+                                    : removeSite(s),
+                                itemBuilder: (_) => const [
+                                  PopupMenuItem(
+                                    value: 'edit',
+                                    child: Text('编辑站点'),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'delete',
+                                    child: Text('移除站点'),
+                                  ),
+                                ],
+                              ),
                             btn(
                               '测试',
                               supported && !busy && !testing.contains(id)

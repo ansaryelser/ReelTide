@@ -33,6 +33,7 @@ part 'decode_probe.dart';
 part 'live_import.dart';
 part 'channel_panel.dart';
 part 'sites.dart';
+part 'source_form.dart';
 
 final box = Box();
 final messenger = GlobalKey<ScaffoldMessengerState>();
@@ -327,6 +328,18 @@ Widget poster(J v) {
 }
 
 Future<void> detail(BuildContext context, J v) async {
+  if (v['folder'] == true) {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => _LibraryFolder(v['site'], str(v['vod_id'])),
+      ),
+    );
+    if (context.mounted) {
+      context.findAncestorStateOfType<_Shell>()?.updateLibrary();
+    }
+    return;
+  }
   final shell = context.findAncestorStateOfType<_Shell>();
   final term = await Navigator.push<String>(
     context,
