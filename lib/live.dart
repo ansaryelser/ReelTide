@@ -7,7 +7,7 @@ class Live extends StatefulWidget {
 }
 
 class _Live extends State<Live> {
-  Channels groups = {};
+  Map<String, List<Broadcast>> groups = {};
   LiveDirectory directory = LiveDirectory();
   List<Broadcast> all = [];
   final health = <String, bool>{}, latency = <String, int>{};
@@ -66,7 +66,7 @@ class _Live extends State<Live> {
     final run = ++version;
     final lists = maps(box.data['liveLists']);
     final entries = [...lists, for (final s in box.active) ...maps(s['lives'])];
-    final merged = LiveDirectory();
+    var merged = LiveDirectory();
     final failures = <String>[];
     setState(() {
       busy = true;
@@ -92,16 +92,18 @@ class _Live extends State<Live> {
     });
     if (!mounted || run != version) return;
     for (final chunk in chunks.whereType<LiveDirectory>()) {
-      merged.merge(chunk);
+      if (merged.stations.isEmpty) {
+        merged = chunk;
+      } else {
+        merged.merge(chunk);
+      }
     }
     setState(() {
       busy = false;
       error = failures.join('\n');
-      if (merged.stations.isNotEmpty || failures.isEmpty) {
-        directory = merged;
-        groups = merged.groups;
-        all = merged.stations.values.toList();
-      }
+      directory = merged;
+      groups = merged.byGroup;
+      all = merged.stations.values.toList();
       if (!groups.containsKey(group)) group = groups.keys.firstOrNull ?? '';
     });
     final schedules = merged.feeds.where((f) => !f.perStation);
@@ -137,7 +139,7 @@ class _Live extends State<Live> {
     final id = ++version;
     final scope = checkingRun = RequestScope();
     final entries = <String, Broadcast>{
-      for (final b in all.where((b) => b.group == group))
+      for (final b in groups[group] ?? const <Broadcast>[])
         for (final u in b.urls) u: b,
     };
     setState(() {
@@ -181,7 +183,7 @@ class _Live extends State<Live> {
     if (checking || group.isEmpty) return;
     final id = ++version;
     final scope = checkingRun = RequestScope();
-    final sample = all.where((item) => item.group == group).take(18);
+    final sample = (groups[group] ?? const <Broadcast>[]).take(18);
     setState(() {
       images = true;
       checking = true;
@@ -424,15 +426,18 @@ class _Live extends State<Live> {
   @override
   Widget build(BuildContext context) {
     final favorites = stars;
-    final starred = all.where((e) => favorites.contains(stationId(e))).length;
-    final visible = all.where((e) {
-      if (onlyStars && !favorites.contains(stationId(e))) return false;
-      if (filter.isEmpty && !onlyStars && e.group != group) return false;
-      if (filter.isNotEmpty && !titleIndex.matches(e.name, filter)) {
-        return false;
-      }
-      return !hideDead || !e.urls.every((u) => health[u] == false);
-    }).toList();
+    final starred = favorites.where(directory.stations.containsKey).length;
+    final candidates = filter.isNotEmpty
+        ? directory.search(filter)
+        : onlyStars
+        ? favorites.map((id) => directory.stations[id]).whereType<Broadcast>()
+        : groups[group] ?? const <Broadcast>[];
+    final visible = !hideDead && !onlyStars && candidates is List<Broadcast>
+        ? candidates
+        : candidates.where((e) {
+            if (onlyStars && !favorites.contains(stationId(e))) return false;
+            return !hideDead || !e.urls.every((u) => health[u] == false);
+          }).toList();
     return Padding(
       padding: const EdgeInsets.all(22),
       child: Column(

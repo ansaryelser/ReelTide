@@ -34,11 +34,15 @@ class TitleIndex {
     final cached = _aliases[name];
     if (cached != null) return cached;
     if (_aliases.length >= 2400) _aliases.remove(_aliases.keys.first);
+    return _aliases[name] = _spell(name);
+  }
+
+  static ({String full, String short}) _spell(String name) {
     final text = name.length > 96 ? name.substring(0, 96) : name;
     final parts = PinyinHelper.getPinyinE(
       text,
     ).toLowerCase().split(' ').where((s) => s.isNotEmpty).toList();
-    return _aliases[name] = (
+    return (
       full: _term(parts.join()),
       short: _term(parts.map((s) => s[0]).join()),
     );

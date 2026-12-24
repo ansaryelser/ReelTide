@@ -173,14 +173,11 @@ class _ChannelPanelState extends State<_ChannelPanel> {
   Widget build(BuildContext context) {
     final now = DateTime.now();
     final picks = current.upcoming(now);
-    final groups = unit.channels.map((e) => e.group).toSet();
-    final available = unit.channels
-        .where(
-          (item) => filter.isEmpty
-              ? item.group == group
-              : titleIndex.matches(item.name, filter),
-        )
-        .toList();
+    final byGroup = unit.directory.byGroup;
+    final groups = byGroup.keys;
+    final available = filter.isEmpty
+        ? byGroup[group] ?? const <Broadcast>[]
+        : unit.directory.search(filter).toList();
     final programmes = current.programmes;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

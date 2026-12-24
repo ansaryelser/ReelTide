@@ -82,6 +82,19 @@ class Broadcast {
   Map<String, String> _logoHeaders = const {}, _replayHeaders = const {};
   int days = 7;
   Broadcast(this.group, this.name);
+  String? _terms;
+  void _prepare() {
+    if (_terms != null) return;
+    final label = _term(name);
+    if (!_han.hasMatch(label)) {
+      _terms = label;
+      return;
+    }
+    final keys = TitleIndex._spell(name);
+    _terms = '$label\n${keys.full}\n${keys.short}';
+  }
+
+  static final _han = RegExp(r'[\u3400-\u9fff]');
   late final String key = jsonEncode([group, name]);
   String get lookup => listName.isEmpty ? name : listName;
 
@@ -181,6 +194,22 @@ class Broadcast {
 class LiveDirectory {
   final stations = <String, Broadcast>{};
   final feeds = <GuideFeed>[];
+  final byGroup = <String, List<Broadcast>>{};
+  void _index() {
+    for (final channel in stations.values) {
+      channel._prepare();
+    }
+  }
+
+  Iterable<Broadcast> search(String input) {
+    final value = _term(input);
+    if (value.isEmpty) return stations.values;
+    return stations.values.where((s) {
+      s._prepare();
+      return s._terms!.contains(value);
+    });
+  }
+
   Set<String> get schedules => feeds.map((feed) => feed.address).toSet();
   bool get hasGuide => feeds.any((f) => !f.guide.empty);
   void attach(
@@ -209,6 +238,7 @@ class LiveDirectory {
     final current = stations[entry.key];
     if (current == null) {
       stations[entry.key] = entry;
+      (byGroup[entry.group] ??= []).add(entry);
     } else {
       current.merge(entry);
     }
@@ -391,27 +421,20 @@ Future<LiveDirectory> _parsePlaylist(
 ) async {
   LiveDirectory read() => readPlaylist(raw, base: base, defaults: defaults);
   if (raw.length < 65536) return read();
-  return Isolate.run(read);
+  return Isolate.run(() => read().._index());
 }
 
-extension Broadcasts on Box {
-  Future<LiveDirectory> broadcast(
-    J source, {
-    bool userFile = false,
-    RequestScope? scope,
-  }) async {
+Future<LiveDirectory> _inlineChannels(
+  List<J> channels,
+  String address,
+  Map<String, String> defaults,
+  String listName,
+) async {
+  LiveDirectory read() {
     final result = LiveDirectory();
-    final defaults = <String, String>{
-      ...requestHeaders(source['headers'] ?? source['header']),
-      ...requestHeaders({
-        'User-Agent': source['ua'],
-        'Referer': source['referer'],
-      }),
-    };
-    final address = str(source['url']);
-    for (final channel in maps(source['channels'])) {
+    for (final channel in channels) {
       final name = str(channel['name']);
-      final group = str(channel['group'] ?? source['name']);
+      final group = str(channel['group'] ?? listName);
       final b = Broadcast(group.isEmpty ? '其他' : group, name)
         ..id = str(channel['tvg-id'] ?? channel['id'])
         ..listName = str(channel['tvg-name'])
@@ -431,6 +454,39 @@ extension Broadcasts on Box {
       b._assets(address, defaults, append: channel['catchup'] == 'append');
       result.add(b);
     }
+
+    if (channels.length >= 300) result._index();
+    return result;
+  }
+
+  if (channels.length < 300) return read();
+  return Isolate.run(read);
+}
+
+extension Broadcasts on Box {
+  Future<LiveDirectory> broadcast(
+    J source, {
+    bool userFile = false,
+    RequestScope? scope,
+  }) async {
+    final defaults = <String, String>{
+      ...requestHeaders(source['headers'] ?? source['header']),
+      ...requestHeaders({
+        'User-Agent': source['ua'],
+        'Referer': source['referer'],
+      }),
+    };
+    final address = str(source['url']);
+    final channels = maps(source['channels']);
+    var result = channels.isEmpty
+        ? LiveDirectory()
+        : await _inlineChannels(
+            channels,
+            address,
+            defaults,
+            str(source['name']),
+          );
+    scope?.check();
     var actual = address;
     try {
       final String raw;
@@ -460,7 +516,11 @@ extension Broadcasts on Box {
           address.isEmpty ? defaults : scopedHeaders(address, actual, defaults),
         );
         scope?.check();
-        result.merge(list);
+        if (result.stations.isEmpty) {
+          result = list;
+        } else {
+          result.merge(list);
+        }
       }
     } catch (_) {
       scope?.check();

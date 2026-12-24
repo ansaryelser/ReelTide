@@ -63,4 +63,23 @@ void main() {
     stdout.writeln('BUILT=$count');
     expect(tester.takeException(), isNull);
   });
+
+  test('一万频道导入与连续拼音筛选', () async {
+    final input = List.generate(
+      10000,
+      (i) => '海岸频道 $i,https://media.invalid/stream/$i',
+    ).join('\n');
+    final clock = Stopwatch()..start();
+    final dir = await Box().broadcast({'text': input}, userFile: true);
+    final loaded = clock.elapsedMilliseconds;
+    clock.reset();
+    final results = <int>[];
+    for (final term in ['ha', 'hapd', 'hapd9', 'hapd99', 'hapd9999']) {
+      results.add(dir.search(term).length);
+    }
+    stdout.writeln(
+      'CHANNELS=${dir.stations.length} LOAD=${loaded}ms FILTER5=${clock.elapsedMilliseconds}ms',
+    );
+    expect(results, [10000, 10000, 1111, 111, 1]);
+  });
 }
