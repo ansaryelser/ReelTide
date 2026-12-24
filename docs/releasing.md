@@ -10,7 +10,7 @@
 ### 维护者操作
 
 1. 在准备发布的 PR 中将 `pubspec.yaml` 更新为 `X.Y.Z+构建号`，递增构建号，更新 [CHANGELOG.md](../CHANGELOG.md)。应用从 Windows 构建信息读取版本。
-2. 合并后确认目标提交的 Windows CI 成功。在该提交上运行[原生播放检查](development.md)。用解压后的便携包确认首次安装与再次启动，在旧配置的备份上验证升级。
+2. 合并后确认目标提交的 Windows CI 成功。在该提交上运行[原生播放检查](development.md)。通过 `.\tool\check-portable.ps1` 验证缺件、首次启动、重启及模拟升级。
 3. 确认本地工作区干净，`origin` 指向目标仓库，然后在 PowerShell 中执行以下命令。**最后一条命令会触发公开发布。**
 
 ```powershell
@@ -29,19 +29,22 @@ git push origin "refs/tags/$tag"
 ### Maintainer steps
 
 1. Bump the version and build number in `pubspec.yaml` using `X.Y.Z+BUILD`, and update [CHANGELOG.md](../CHANGELOG.md) in the release PR. The displayed version comes from Windows build metadata.
-2. After merging, confirm Windows CI passed for the intended commit. Run the [native player check](development.md), verify first launch and restart using the extracted ZIP, and test an upgrade with a copy of an older profile.
+2. After merging, confirm Windows CI passed for the intended commit. Run the [native player check](development.md), then use `.\tool\check-portable.ps1` to check missing files, first launch, restart and upgrade with a test profile.
 3. Confirm a clean tree and the correct `origin`, then run the PowerShell commands above. **The final push triggers public release.** Stop if a command fails. Never move a published tag.
 
 Tags must match the version without its build suffix and point to a commit in `main`. The workflow does not overwrite an existing release. Manual runs only create build artifacts.
 
 ### 验收与故障处理 / Verification and recovery
 
-- 发布后核对 [Releases](https://github.com/ansaryelser/ReelTide/releases) 上的 ZIP 和校验文件。下载后运行以下命令。 / Download both assets and compare their SHA-256 values.
+- 标签任务还会从固定地址下载并核验播放库对应源码，连同校验值单独发布。升级播放库时，同步更新 [CMake](../windows/player_runtime.cmake) 中的归档与哈希、[校验程序](../tool/check_runtime.dart) 中的 DLL 和许可目录摘要、[组件说明](third-party.md)及发布任务中的源码版本和 SHA-256。
+- The tag job verifies and publishes the corresponding library source as a separate asset. When changing SDKs, update CMake, the binary and license checks, component notices and the release job's pinned source URL and SHA-256 together.
+- 发布后从 [Releases](https://github.com/ansaryelser/ReelTide/releases) 下载便携包、对应源码和各自的校验文件。运行播放器只需 ZIP。 / For release verification, download the ZIP, corresponding source and both checksums. Only the ZIP is needed to run the app.
 
 ```powershell
-$file = 'ReelTide-Windows-x64.zip'
-$expected = (Get-Content "$file.sha256" -Raw).Trim().Split(' ')[0]
-if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
+foreach ($file in 'ReelTide-Windows-x64.zip','libmpv-windows-20261113-2-sources.tar.xz') {
+    $expected = (Get-Content "$file.sha256" -Raw).Trim().Split(' ')[0]
+    if ((Get-FileHash $file -Algorithm SHA256).Hash -ne $expected) { throw "Checksum mismatch for $file" }
+}
 ```
 
 - 网络或运行器故障可以在 Actions 页面重跑失败的任务。若已生成草稿，先核对内容和资产，避免覆盖。发布后需要修复时，递增版本并重新发布。

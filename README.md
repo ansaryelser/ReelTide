@@ -12,21 +12,19 @@
   <img src="docs/images/home.png" alt="映潮首页，横幅推荐与按站点组织的片单">
 </picture>
 
-> 本页展示 `main` 开发版。已发布的 v0.2.2 尚不含新版界面和下列新增功能。试用开发版可登录 GitHub，在 [Windows CI](https://github.com/ansaryelser/ReelTide/actions/workflows/windows.yml?query=branch%3Amain) 中打开最近一次成功的主分支构建，下载 **Artifacts** 里的便携包。
-
 ## 开始使用
 
-1. 完整解压 `ReelTide-Windows-x64.zip`，运行 `ReelTide.exe`。首次启动按提示下载并校验约 14 MB 的播放组件。
+1. 下载 [Windows x64 便携包](https://github.com/ansaryelser/ReelTide/releases/latest/download/ReelTide-Windows-x64.zip)，完整解压到可写目录，运行 `ReelTide.exe`。已内置 libmpv 和 ANGLE，首次启动无需另下播放组件。
 2. 在 **设置 → 配置源** 导入可信的 TVBox JSON 网址或本地文件。首次使用会加载[示例订阅](assets/public-sources.json)并访问第三方站点，可随时停用或删除。
 3. 按 `Ctrl + K` 搜片名。可限定本站或同组，输入全拼和首字母也能查找本地建议。选集后按 `L` 打开侧栏，按 `F` 切换全屏。
 
-## 开发版亮点
+## 功能亮点
 
 - **点播**　按作品合并分集。遇到断流先尝试重连，再找同一集的备用线路。支持锁线、片头片尾跳过、连播、字幕同步和弹幕。
 - **直播**　导入 M3U 或分组 TXT，查看节目单、检测线路，在播放中换台。回看需要来源提供相应服务。
 - **接入**　支持 XML / JSON、声明式规则、远程点播接口和授权个人媒体库。可按阶段体检，导出匿名报告。订阅中的代码不会自动运行。
 
-[使用与快捷键](docs/usage.md) · [配置示例](docs/sources.md) · [可选配套工具](docs/devices.md) · [离线安装](docs/third-party.md)
+[使用与快捷键](docs/usage.md) · [配置示例](docs/sources.md) · [可选配套工具](docs/devices.md)
 
 ## 界面预览
 
@@ -42,7 +40,7 @@ Windows 实机截图使用虚构片名、原创插画和本地演示视频。映
 
 ## 数据与开发
 
-默认数据文件 `data/tvbox.json` 包含历史、订阅和可能的明文凭据。升级前请备份，切勿分享。AI 看点和在线字幕、弹幕匹配按需发送相应资料。
+默认数据文件 `data/tvbox.json` 包含历史、订阅和可能的明文凭据。升级时请先关闭旧版，备份该文件并将它复制到新版的 `data` 目录，切勿分享。AI 看点和在线字幕、弹幕匹配按需发送相应资料。
 
 在 Windows 上安装 [Flutter](https://docs.flutter.dev/platform-integration/windows/setup) 和 Visual Studio 的「使用 C++ 的桌面开发」工作负载后运行以下命令。已用 Flutter 3.41.7 验证。
 
