@@ -18,6 +18,7 @@ import 'player_runtime.dart';
 
 part 'setup.dart';
 part 'watch.dart';
+part 'downloads.dart';
 part 'player_view.dart';
 part 'bullet_layer.dart';
 part 'timed_text.dart';
@@ -135,6 +136,12 @@ class _App extends State<App> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  @override
+  Future<AppExitResponse> didRequestAppExit() async {
+    await saves.cancelAll();
+    return AppExitResponse.exit;
   }
 
   @override
@@ -936,6 +943,11 @@ class _Library extends State<Library> {
       flow([
         tab('我的收藏', !recent, () => choose(false)),
         tab('观看历史', recent, () => choose(true)),
+        btn(
+          '离线文件',
+          () => openDownloads(context),
+          icon: Icons.download_done_rounded,
+        ),
         SizedBox(
           width: 210,
           child: TextField(

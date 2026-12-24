@@ -28,7 +28,7 @@ Future<void> main() async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   final files = {
     for (final f in dir.listSync().whereType<File>())
-      if (RegExp(r'\.(m3u8|mp4|ts)$').hasMatch(f.path))
+      if (RegExp(r'\.(m3u8|mp4|ts|m4s)$').hasMatch(f.path))
         f.uri.pathSegments.last: f.readAsBytesSync(),
   };
   server.listen((r) async {
@@ -425,6 +425,41 @@ Future<void> main() async {
       () => live.started && live.channelName == '频道' && live.line == 1,
       seconds: 17,
     );
+    final savedFiles = await dir.createTemp('offline-');
+    final previousHistory = jsonEncode(box.data['history']);
+    for (final path in ['test.mp4', 'master.m3u8', 'fragmented.m3u8']) {
+      final scope = RequestScope();
+      final plan = await box.prepareSave((
+        url: '$origin/$path',
+        headers: {},
+      ), scope);
+      final dest = File('${savedFiles.path}/样片 - $path.${plan.extension}');
+      final bytes = await box.saveMedia(plan, dest, scope);
+      scope.cancel();
+      if (bytes == 0 || !await dest.exists()) fail('missing saved file');
+      final target = GlobalKey<State<Watch>>();
+      runApp(MaterialApp(home: Watch.file(dest, key: target)));
+      await WidgetsBinding.instance.endOfFrame;
+      final dynamic fileState = target.currentState;
+      await until(
+        'offline $path → ${plan.extension}',
+        () =>
+            fileState.started &&
+            fileState.player.state.position.inMilliseconds > 300,
+      );
+      final Player reader = fileState.player;
+      if (reader.state.width != 320 || reader.state.duration.inSeconds < 8) {
+        fail('incomplete offline media $path');
+      }
+      fileState.save();
+      if (jsonEncode(box.data['history']) != previousHistory) {
+        fail('local file path entered history');
+      }
+      await reader.stop();
+    }
+    runApp(const SizedBox.shrink());
+    await WidgetsBinding.instance.endOfFrame;
+    await savedFiles.delete(recursive: true);
     log('PASS');
     await server.close(force: true);
     exit(0);

@@ -17,6 +17,8 @@ part 'bridge.dart';
 part 'bundles.dart';
 part 'guide.dart';
 part 'media_links.dart';
+part 'offline.dart';
+part 'vod_playlist.dart';
 part 'collection.dart';
 part 'comments.dart';
 part 'playback.dart';

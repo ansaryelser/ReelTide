@@ -7,11 +7,28 @@ class Watch extends StatefulWidget {
   final ValueNotifier<int>? updates;
   final int line, index;
   final String? channel;
+  final File? localFile;
+  factory Watch.file(File file, {Key? key}) {
+    final name = file.uri.pathSegments.last;
+    return Watch(
+      key: key,
+      localFile: file,
+      video: {
+        'site': {'uid': 'local', 'name': '本地'},
+        'vod_id': name,
+        'vod_name': name,
+      },
+      lines: [
+        (name: '本地文件', episodes: [(name: '正片', url: file.uri.toString())]),
+      ],
+    );
+  }
   final LiveTuner? tuner;
   final bool pinned;
   const Watch({
     super.key,
     this.video,
+    this.localFile,
     required this.lines,
     this.origins,
     this.updates,
@@ -51,6 +68,7 @@ class _Watch extends State<Watch> {
   Line get current => routes[line];
   Episode get ep => current.episodes[index];
   bool get live => widget.video == null;
+  bool get local => widget.localFile != null;
   bool get onAir => live && tuner?.replay == null;
   J? origin(int l) => widget.origins?[l] ?? widget.video;
   String get work => live
@@ -167,7 +185,7 @@ class _Watch extends State<Watch> {
   }
 
   PlaybackCues get cues => PlaybackCues.read(box.data);
-  bool get canRecover => live || box.data['recover'] != false;
+  bool get canRecover => !local && (live || box.data['recover'] != false);
   bool get active => mounted && ready && !finished && error.isEmpty;
   bool valid(int id) => mounted && generation == id;
   void routesAdded() {
@@ -372,7 +390,7 @@ class _Watch extends State<Watch> {
   }
 
   void save({bool completed = false}) {
-    if (live || !ready || !started || (!completed && finished)) return;
+    if (live || local || !ready || !started || (!completed && finished)) return;
     final state = player.state;
     final duration = state.duration.inSeconds;
     final pos = completed && duration > 0 ? duration : state.position.inSeconds;
@@ -520,7 +538,7 @@ class _Watch extends State<Watch> {
     readingQuality = false;
     nextMedia = null;
     final item = routes[l].episodes[i];
-    final prev = live ? null : box.find('history', widget.video!);
+    final prev = live || local ? null : box.find('history', widget.video!);
     resumeTarget = restart || live ? 0 : resume ?? resumeSeconds(prev, item);
     final startAt = resumeTarget;
     final pickedParser = parser;
@@ -557,7 +575,12 @@ class _Watch extends State<Watch> {
       if (reusable && quality == null) choices.addAll(cached.variants);
       final media =
           quality ??
-          (live
+          (local
+              ? (
+                  url: widget.localFile!.uri.toString(),
+                  headers: <String, String>{},
+                )
+              : live
               ? (
                   url: item.url,
                   headers: {
@@ -627,7 +650,7 @@ class _Watch extends State<Watch> {
 
   Future<void> external() async {
     try {
-      if (!web(url.isEmpty ? ep.url : url)) {
+      if (!local && !web(url.isEmpty ? ep.url : url)) {
         throw const FormatException('请先取得可播放的网址');
       }
       final path = str(box.data['external']);
@@ -639,7 +662,11 @@ class _Watch extends State<Watch> {
       ].where((p) => p.isNotEmpty && File(p).existsSync()).firstOrNull;
       if (exe == null) throw Exception('请在设置中选择外部播放器 EXE');
       await Process.start(exe, [
-        url.isEmpty ? ep.url : url,
+        local
+            ? widget.localFile!.path
+            : url.isEmpty
+            ? ep.url
+            : url,
       ], mode: ProcessStartMode.detached);
       if (mounted) await player.pause();
     } catch (e) {

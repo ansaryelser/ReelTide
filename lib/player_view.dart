@@ -435,14 +435,75 @@ class _PlayerViewState extends State<_PlayerView> {
     ),
   );
 
+  Future<void> saveVideo() async {
+    final media = s.selected;
+    if (s.local || s.live || !s.started || media == null) {
+      hint('请等待视频加载完成');
+      return;
+    }
+    if (player.state.duration <= Duration.zero) {
+      hint('仅支持有明确时长的点播视频');
+      return;
+    }
+    final name = '${title(s.widget.video!)} · ${s.ep.name}';
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _SaveDialog(media, name),
+    );
+    if (mounted) reveal();
+  }
+
+  Future<void> share() async {
+    final text = shareText(
+      s.widget.video!,
+      s.ep.name,
+      player.state.position.inSeconds,
+    );
+    if (text.isEmpty) {
+      hint('暂无可分享的作品信息');
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('分享观看信息'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SelectableText(text),
+              gap,
+              label('只分享作品、分集和进度，不包含播放地址或授权信息。', color: grey),
+            ],
+          ),
+        ),
+        actions: [
+          btn('关闭', () => Navigator.pop(c)),
+          btn('复制信息', () async {
+            await Clipboard.setData(ClipboardData(text: text));
+            if (c.mounted) Navigator.pop(c);
+            if (mounted) hint('观看信息已复制');
+          }, primary: true),
+        ],
+      ),
+    );
+  }
+
   Future<void> copyLink() async {
     if (!web(s.url.isEmpty ? s.ep.url : s.url)) {
       hint('暂无可复制的播放地址');
       return;
     }
-    await Clipboard.setData(
-      ClipboardData(text: s.url.isEmpty ? s.ep.url : s.url),
-    );
+    final link = s.url.isEmpty ? s.ep.url : s.url;
+    final uri = Uri.parse(link);
+    if ((uri.hasQuery || uri.userInfo.isNotEmpty) &&
+        !await confirm(context, '完整地址可能含有个人授权或临时签名，仍要复制到剪贴板？')) {
+      return;
+    }
+    if (!mounted) return;
+    await Clipboard.setData(ClipboardData(text: link));
     hint('播放地址已复制');
   }
 
@@ -505,14 +566,29 @@ class _PlayerViewState extends State<_PlayerView> {
               ),
             ),
             if (!mini) ...[
-              if (!s.live)
+              if (!s.live && !s.local)
                 icon(
                   fav ? Icons.bookmark : Icons.bookmark_outline,
                   fav ? '取消收藏' : '加入收藏',
                   star,
                   light: overVideo,
                 ),
-              icon(Icons.link_rounded, '复制播放地址', copyLink, light: overVideo),
+              if (!s.live && !s.local) ...[
+                icon(
+                  Icons.download_outlined,
+                  '保存当前视频',
+                  s.started ? saveVideo : null,
+                  light: overVideo,
+                ),
+                icon(
+                  Icons.ios_share_outlined,
+                  '分享观看信息',
+                  share,
+                  light: overVideo,
+                ),
+              ],
+              if (!s.local)
+                icon(Icons.link_rounded, '复制播放地址', copyLink, light: overVideo),
               icon(
                 Icons.open_in_new_rounded,
                 '外部播放',
@@ -1050,7 +1126,7 @@ class _PlayerViewState extends State<_PlayerView> {
             );
           },
         ),
-      if (!s.live && s.parsers.isNotEmpty) ...[
+      if (!s.live && !s.local && s.parsers.isNotEmpty) ...[
         Divider(color: edge),
         ListTile(title: label('解析接口', bold: true)),
         for (int i = -1; i < s.parsers.length; i++)
@@ -1159,7 +1235,16 @@ class _PlayerViewState extends State<_PlayerView> {
           ),
         textTracks.subtitles(),
         setting('外部播放', Icons.open_in_new_rounded, s.external),
-        setting('复制播放地址', Icons.link_rounded, copyLink),
+        if (!s.local) setting('复制播放地址', Icons.link_rounded, copyLink),
+        if (!s.live && !s.local) ...[
+          setting('分享观看信息', Icons.ios_share_rounded, share),
+          setting('保存当前视频', Icons.file_download_outlined, saveVideo),
+          setting(
+            '查看保存进度',
+            Icons.download_done_rounded,
+            () => openDownloads(context, inPlayer: true),
+          ),
+        ],
         Divider(color: edge),
         Padding(
           padding: const EdgeInsets.all(10),

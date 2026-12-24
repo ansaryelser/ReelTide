@@ -469,6 +469,23 @@ void main() {
     }, _Network()),
   );
   testWidgets(
+    '最小窗口可以进入配对管理与离线任务列表',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      await app(t, width: 742, height: 480);
+      await t.tap(find.byIcon(Icons.tune_rounded).first);
+      await t.pumpAndSettle();
+      await click(t, '配对服务');
+      expect(find.text('一次性配对码'), findsOneWidget);
+      await t.tap(find.byType(BackButton));
+      await t.pumpAndSettle();
+      await t.tap(find.byIcon(Icons.star_border_rounded).first);
+      await t.pumpAndSettle();
+      await click(t, '离线文件');
+      expect(find.text('打开本地视频'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    }, _Network()),
+  );
+  testWidgets(
     '设置校验失败不落盘，修正后立即生效',
     (t) => HttpOverrides.runWithHttpOverrides(() async {
       await app(t);

@@ -10,6 +10,16 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'MP4 fixture failed' }
     & ffmpeg -loglevel error -y -i $mp4 -c copy -f hls -hls_time 2 -hls_list_size 0 $hls
     if ($LASTEXITCODE -ne 0) { throw 'HLS fixture failed' }
+    $fragmented = Join-Path $dir 'fragmented.m3u8'
+    Push-Location $dir
+    try {
+        & ffmpeg -loglevel error -y -i $mp4 -c copy -f hls -hls_segment_type fmp4 -hls_time 2 -hls_list_size 0 $fragmented
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath 'init.mp4')) {
+            throw 'Fragmented MP4 fixture failed'
+        }
+    } finally {
+        Pop-Location
+    }
     $offset = Join-Path $dir 'offset.mp4'
     & ffmpeg -loglevel error -y -i $mp4 -vf 'tpad=start_duration=2:start_mode=add' -an -g 48 -c:v libx264 -movflags +faststart $offset
     if ($LASTEXITCODE -ne 0) { throw 'Time-shifted fixture failed' }
