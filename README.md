@@ -4,7 +4,7 @@
 <h1 align="center">映潮 ReelTide</h1>
 <p align="center">用 Flutter 打造的 Windows 影视播放器。一次搜索多个订阅，选集、续播、看直播。</p>
 <p align="center">
-  <strong>简体中文</strong> · <a href="README.en.md">English</a> · <a href="https://github.com/ansaryelser/ReelTide/releases/latest">下载 Windows x64 版</a> · <a href="LICENSE">MIT</a>
+  <strong>简体中文</strong> · <a href="README.en.md">English</a> · <a href="https://github.com/ansaryelser/ReelTide/releases/latest">下载 Windows x64 版</a> · <a href="CONTRIBUTING.md">参与贡献</a> · <a href="LICENSE">MIT</a>
 </p>
 
 ![映潮首页，按订阅栏目浏览影片和剧集](docs/images/home.png)
@@ -38,7 +38,7 @@ flutter pub get
 flutter run -d windows
 ```
 
-[构建与测试](docs/development.md) · [第三方组件](docs/third-party.md)
+[![Windows CI](https://github.com/ansaryelser/ReelTide/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/ansaryelser/ReelTide/actions/workflows/windows.yml) · [构建与测试](docs/development.md) · [发布流程](docs/releasing.md) · [第三方组件](docs/third-party.md)
 
 ## 致谢与许可
 

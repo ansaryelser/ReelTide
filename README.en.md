@@ -4,7 +4,7 @@
 <h1 align="center">ReelTide 映潮</h1>
 <p align="center">A Flutter video player for Windows. Search across subscriptions, resume episodes and watch live TV.</p>
 <p align="center">
-  <a href="README.md">简体中文</a> · <strong>English</strong> · <a href="https://github.com/ansaryelser/ReelTide/releases/latest">Download for Windows x64</a> · <a href="LICENSE">MIT</a>
+  <a href="README.md">简体中文</a> · <strong>English</strong> · <a href="https://github.com/ansaryelser/ReelTide/releases/latest">Download for Windows x64</a> · <a href="CONTRIBUTING.en.md">Contribute</a> · <a href="LICENSE">MIT</a>
 </p>
 
 ![ReelTide home screen with two shelves of films and series](docs/images/home.png)
@@ -38,7 +38,7 @@ flutter pub get
 flutter run -d windows
 ```
 
-[Build and test](docs/development.md) · [Third-party components](docs/third-party.md)
+[![Windows CI](https://github.com/ansaryelser/ReelTide/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/ansaryelser/ReelTide/actions/workflows/windows.yml) · [Build and test](docs/development.md) · [Release process](docs/releasing.md) · [Third-party components](docs/third-party.md)
 
 ## Credits and license
 
