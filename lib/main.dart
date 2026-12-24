@@ -19,6 +19,7 @@ import 'player_runtime.dart';
 part 'setup.dart';
 part 'watch.dart';
 part 'downloads.dart';
+part 'cast_view.dart';
 part 'player_view.dart';
 part 'bullet_layer.dart';
 part 'timed_text.dart';

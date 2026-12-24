@@ -21,6 +21,7 @@ part 'offline.dart';
 part 'vod_playlist.dart';
 part 'collection.dart';
 part 'comments.dart';
+part 'cast.dart';
 part 'playback.dart';
 part 'requests.dart';
 part 'rules.dart';

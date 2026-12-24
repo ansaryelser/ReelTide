@@ -435,6 +435,12 @@ class _PlayerViewState extends State<_PlayerView> {
     ),
   );
 
+  _CastTarget? casting;
+  Future<void> cast() async {
+    await showDialog<void>(context: context, builder: (_) => _CastDialog(this));
+    if (mounted) reveal();
+  }
+
   Future<void> saveVideo() async {
     final media = s.selected;
     if (s.local || s.live || !s.started || media == null) {
@@ -587,6 +593,13 @@ class _PlayerViewState extends State<_PlayerView> {
                   light: overVideo,
                 ),
               ],
+              if (!s.local)
+                icon(
+                  casting == null ? Icons.cast : Icons.cast_connected,
+                  casting == null ? '投到电视' : '投屏控制',
+                  cast,
+                  light: overVideo,
+                ),
               if (!s.local)
                 icon(Icons.link_rounded, '复制播放地址', copyLink, light: overVideo),
               icon(
@@ -1234,6 +1247,12 @@ class _PlayerViewState extends State<_PlayerView> {
             s.readQuality,
           ),
         textTracks.subtitles(),
+        if (!s.local)
+          setting(
+            casting == null ? '投到电视' : '投屏控制',
+            casting == null ? Icons.cast : Icons.cast_connected,
+            cast,
+          ),
         setting('外部播放', Icons.open_in_new_rounded, s.external),
         if (!s.local) setting('复制播放地址', Icons.link_rounded, copyLink),
         if (!s.live && !s.local) ...[
