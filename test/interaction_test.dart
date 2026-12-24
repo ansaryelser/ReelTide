@@ -9,6 +9,8 @@ import 'package:reeltide/core.dart';
 
 class _Headers extends Fake implements HttpHeaders {
   @override
+  ContentType? get contentType => ContentType.json;
+  @override
   void set(String name, Object value, {bool preserveHeaderCase = false}) {}
 }
 
@@ -16,7 +18,11 @@ class _Response extends Stream<List<int>> implements HttpClientResponse {
   final J body;
   _Response(this.body);
   @override
+  HttpHeaders get headers => _Headers();
+  @override
   int get statusCode => 200;
+  @override
+  List<RedirectInfo> get redirects => const [];
   @override
   StreamSubscription<List<int>> listen(
     void Function(List<int>)? onData, {
@@ -72,6 +78,8 @@ class _Request extends Fake implements HttpClientRequest {
 }
 
 class _Client extends Fake implements HttpClient {
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) async => _Request(url);
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) async =>
       _Request(url);
@@ -401,6 +409,33 @@ void main() {
       await click(t, '首页');
       expect(find.text('甲站 · 最近更新'), findsNothing);
       expect(find.text('乙站 · 最近更新'), findsOneWidget);
+    }, _Network()),
+  );
+  testWidgets(
+    '窄窗检查单站、查看响应摘要、重试和批量筛选',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      await app(t, width: 742, height: 480);
+      await t.tap(find.byIcon(Icons.tune_rounded).first);
+      await t.pumpAndSettle();
+      await click(t, '站点体检');
+      await click(t, '体检本站');
+      await click(t, '请求与响应 · 1');
+      expect(find.textContaining('HTTP 200'), findsAtLeastNWidgets(1));
+      await t.ensureVisible(find.byTooltip('重试搜索'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('重试搜索'));
+      await t.pumpAndSettle();
+      await click(t, '体检全部');
+      expect(find.text('仅异常 · 2'), findsOneWidget);
+      await click(t, '仅异常 · 2');
+      expect(find.text('复测异常'), findsOneWidget);
+      t.view.physicalSize = const Size(1280, 720);
+      await t.pumpAndSettle();
+      await click(t, '乙站');
+      expect(find.textContaining('乙站   ·'), findsOneWidget);
+      await t.tap(find.byType(BackButton));
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
     }, _Network()),
   );
   testWidgets(

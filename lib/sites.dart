@@ -10,6 +10,7 @@ class Sites extends StatefulWidget {
 class _Sites extends State<Sites> {
   final results = <String, ({bool ok, int ms, String message})>{};
   final testing = <String>{};
+  RequestScope tasks = RequestScope();
   final scroll = ScrollController();
   final field = TextEditingController();
   String filter = '', mode = '全部';
@@ -18,6 +19,7 @@ class _Sites extends State<Sites> {
   @override
   void dispose() {
     run++;
+    tasks.cancel();
     field.dispose();
     scroll.dispose();
     super.dispose();
@@ -31,7 +33,8 @@ class _Sites extends State<Sites> {
     try {
       final res = await box.fetch(
         s,
-        wd: s['rules'] == null ? '' : '电影',
+        wd: classify(s) == SiteKind.html && !off(s['searchable']) ? '电影' : '',
+        scope: tasks,
         force: true,
       );
       final count = maps(res['list']).length;
@@ -75,6 +78,8 @@ class _Sites extends State<Sites> {
 
   void stop() {
     run++;
+    tasks.cancel();
+    tasks = RequestScope();
     setState(() {
       busy = false;
       testing.clear();
@@ -153,6 +158,7 @@ class _Sites extends State<Sites> {
   Widget build(BuildContext context) {
     final list = box.sites;
     final active = box.enabled.map((s) => s['uid']).toSet();
+    final browsable = box.cms.map((s) => s['uid']).toSet();
     final filtered = list.where((s) {
       final id = s['uid'];
       if (!'${s['name']} ${s['api']}'.toLowerCase().contains(filter)) {
@@ -314,8 +320,18 @@ class _Sites extends State<Sites> {
                               ),
                             ),
                             gap,
-                            if (active.contains(id) &&
-                                box.cms.any((entry) => entry['uid'] == id))
+                            if (active.contains(id))
+                              IconButton(
+                                tooltip: '分步体检',
+                                onPressed: busy
+                                    ? null
+                                    : () => openAudit(context, site: s),
+                                icon: const Icon(
+                                  Icons.monitor_heart_outlined,
+                                  size: 19,
+                                ),
+                              ),
+                            if (browsable.contains(id))
                               IconButton(
                                 tooltip: '浏览此站',
                                 onPressed: () => browse(s),

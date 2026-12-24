@@ -3,6 +3,17 @@ part of 'core.dart';
 /// Each operation owns its clients. Cancelling a search must never close a
 /// socket being used by another screen, or cache a late response.
 class RequestScope {
+  final bool diagnostic;
+  final traces = <RequestTrace>[];
+  RequestScope({this.diagnostic = false});
+
+  RequestTrace? trace(String method) {
+    if (!diagnostic || _cancelled || traces.length >= 16) return null;
+    final trace = RequestTrace(method);
+    traces.add(trace);
+    return trace;
+  }
+
   final _clients = <HttpClient>{};
   final _onCancel = <void Function()>{};
   bool _cancelled = false;
@@ -74,7 +85,9 @@ extension StreamChecks on Box {
         final same = uri.origin == Uri.parse(media.url).origin;
         final h = {...headers(url), if (same) ...media.headers};
         h.forEach(req.headers.set);
+        final trace = scope?.trace('GET');
         final response = await req.close();
+        trace?.receive(response);
         if (response.statusCode < 200 || response.statusCode >= 300) {
           throw HttpException('HTTP ${response.statusCode}');
         }
@@ -90,6 +103,7 @@ extension StreamChecks on Box {
         await for (final chunk in response) {
           local.check();
           buffer.add(chunk);
+          trace?.bytes = buffer.length;
           if (buffer.length < 32) continue;
           playlist ??= utf8
               .decode(buffer.toBytes().take(32).toList(), allowMalformed: true)

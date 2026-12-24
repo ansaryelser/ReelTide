@@ -11,6 +11,7 @@ import 'package:xml/xml.dart';
 import 'package:lpinyin/lpinyin.dart';
 
 part 'adapters.dart';
+part 'audit.dart';
 part 'broadcast.dart';
 part 'bundles.dart';
 part 'guide.dart';
@@ -397,7 +398,9 @@ class Box {
         }
         req.add(utf8.encode(jsonEncode(post)));
       }
+      final trace = scope?.trace(post == null ? 'GET' : 'POST');
       final res = await req.close();
+      trace?.receive(res);
       if (res.statusCode < 200 || res.statusCode >= 300) {
         final sub = res.listen((_) {}, onError: (_) {});
         await sub.cancel();
@@ -409,6 +412,7 @@ class Box {
           throw const FormatException('返回页面或错误信息');
         }
         final first = await res.first;
+        trace?.bytes = first.length;
         final prefix = ascii
             .decode(first.take(64).toList(), allowInvalid: true)
             .trimLeft()
@@ -430,6 +434,7 @@ class Box {
           : res;
       await for (final chunk in body) {
         bytes.add(chunk);
+        trace?.bytes = bytes.length;
         if (bytes.length > limit) {
           throw Exception('响应超过 ${limit ~/ 1000000} MB');
         }
@@ -488,7 +493,8 @@ class Box {
     final req = FeedRequest(wd, t, ids, pg, categories);
     final key = jsonEncode([site['uid'] ?? site['api'], req.query, categories]);
     final now = DateTime.now();
-    final cached = _cache.remove(key);
+    final auditing = scope?.diagnostic == true;
+    final cached = auditing ? null : _cache.remove(key);
     if (cached != null) {
       _size -= cached.size;
       if (!force && now.isBefore(cached.expires)) {
@@ -521,7 +527,8 @@ class Box {
               'vod_pic': absolute(url, v['vod_pic']),
             },
       ];
-      if (_epoch == epoch &&
+      if (!auditing &&
+          _epoch == epoch &&
           _loading[key] == future &&
           result.length <= 1500000) {
         final size = result.length * 2;
@@ -548,6 +555,7 @@ class Box {
     }
 
     future = run();
+    if (auditing) return future;
     _loading[key] = future;
     if (scope != null) _scoped.add(future);
     try {

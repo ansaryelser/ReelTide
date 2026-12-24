@@ -350,7 +350,18 @@ class _Settings extends State<Settings> {
       color: surface,
     ),
     gap,
-    label('我的订阅  ·  ${box.sources.length}', bold: true, size: 16),
+    Row(
+      children: [
+        Expanded(
+          child: label('我的订阅  ·  ${box.sources.length}', bold: true, size: 16),
+        ),
+        btn(
+          '站点体检',
+          busy ? null : () => openAudit(context),
+          icon: Icons.monitor_heart_outlined,
+        ),
+      ],
+    ),
     gap,
     for (final s in box.sources) ...[subscription(s), gap],
     if (box.sources.isEmpty) empty('暂无订阅，可恢复内置订阅或导入自己的配置'),

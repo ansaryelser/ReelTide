@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -34,6 +35,26 @@ Future<void> main() async {
     try {
       final name = r.uri.pathSegments.last;
       final resp = r.response;
+      if (name == 'fixture') {
+        resp.headers.contentType = ContentType.json;
+        resp.write(
+          jsonEncode({
+            'class': [
+              {'type_id': '1', 'type_name': '短片'},
+            ],
+            'list': [
+              {
+                'vod_id': '1',
+                'vod_name': '测试帧',
+                'vod_play_url':
+                    '正片\$http://127.0.0.1:${server.port}/master.m3u8',
+              },
+            ],
+          }),
+        );
+        await resp.close();
+        return;
+      }
       if (name == 'master.m3u8') {
         resp.headers.contentType = ContentType.parse(
           'application/vnd.apple.mpegurl',
@@ -349,6 +370,18 @@ Future<void> main() async {
       fail('empty preview');
     }
     log('OK muted preview ${sample.width}x${sample.height}');
+    final audit = SiteAudit(box, {'uid': 'check', 'api': '$origin/fixture'});
+    await audit.run(
+      scope: RequestScope(),
+      decoder: (media, scope) async {
+        final result = await decodeProbe(media, scope: scope);
+        return (width: result.width, height: result.height);
+      },
+    );
+    if (audit.failed || audit.result(AuditStep.decode).state != AuditState.ok) {
+      fail(auditExport([audit]));
+    }
+    log('OK diagnostics · ${audit.result(AuditStep.decode).message}');
     final dirLive = readPlaylist(
       '频道, $origin/404.m3u8#$origin/vod.m3u8\n备用,$origin/test.mp4',
     );
