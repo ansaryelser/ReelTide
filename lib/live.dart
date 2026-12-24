@@ -210,10 +210,10 @@ class _Live extends State<Live> {
         ? Colors.red
         : const Color(0xffacb7c6);
     return Material(
-      color: Colors.white,
+      color: surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
-        side: const BorderSide(color: edge),
+        side: BorderSide(color: edge),
       ),
       child: InkWell(
         onTap: () => play(item),

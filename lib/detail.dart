@@ -179,7 +179,7 @@ class _Detail extends State<Detail> {
     }
   }
 
-  Future<void> play(int i) async {
+  Future<void> play(int i, {int? source}) async {
     inPlayer = true;
     await Navigator.push(
       context,
@@ -189,7 +189,7 @@ class _Detail extends State<Detail> {
           lines: ls,
           origins: owners,
           updates: choices,
-          line: line,
+          line: source ?? line,
           index: i,
           pinned: selectedLine,
         ),
@@ -202,7 +202,7 @@ class _Detail extends State<Detail> {
     setState(() {
       if (saved != null && saved != previous) {
         restore();
-      } else {
+      } else if (source == null || source == line) {
         episode = i;
       }
     });
@@ -225,11 +225,16 @@ class _Detail extends State<Detail> {
   Widget info() {
     final fav = box.find('favorites', v) != null;
     final score = double.tryParse(str(v['vod_score'])) ?? 0;
+    final compact = MediaQuery.sizeOf(context).height < 735;
     final resume = eps.isEmpty ? 0 : resumeSeconds(previous, eps[episode]);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SizedBox(width: 166, height: 249, child: poster(v)),
+        SizedBox(
+          width: compact ? 117 : 160,
+          height: compact ? 175 : 240,
+          child: poster(v),
+        ),
         gap,
         Expanded(
           child: Column(
@@ -237,8 +242,9 @@ class _Detail extends State<Detail> {
             children: [
               SelectableText(
                 title(v),
-                style: const TextStyle(
-                  fontSize: 24,
+                style: TextStyle(
+                  fontSize: 30,
+                  fontFamily: displayFont,
                   fontWeight: FontWeight.w700,
                   color: ink,
                 ),
@@ -248,7 +254,7 @@ class _Detail extends State<Detail> {
                 if (score > 0 && score <= 10)
                   label(
                     '★ ${score.toStringAsFixed(1)}',
-                    color: const Color(0xffbc690b),
+                    color: amber,
                     bold: true,
                     size: 17,
                   ),
@@ -268,16 +274,11 @@ class _Detail extends State<Detail> {
                         horizontal: 9,
                         vertical: 4,
                       ),
-                      child: label(
-                        v[k],
-                        max: 1,
-                        color: const Color(0xff40547b),
-                        size: 12,
-                      ),
+                      child: label(v[k], max: 1, color: blue, size: 12),
                     ),
               ]),
               gap,
-              for (final e in {'导演': 'vod_director', '主演': 'vod_actor'}.entries)
+              for (final e in {'导演': 'vod_director'}.entries)
                 if (str(v[e.value]).isNotEmpty)
                   Tooltip(
                     message: str(v[e.value]),
@@ -288,11 +289,7 @@ class _Detail extends State<Detail> {
                 if (expanded || description.length <= 110)
                   SelectableText(
                     description,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      color: grey,
-                      height: 1.7,
-                    ),
+                    style: TextStyle(fontSize: 13, color: grey, height: 1.7),
                   )
                 else
                   label(description, color: grey, max: 3),
@@ -336,18 +333,34 @@ class _Detail extends State<Detail> {
 
   @override
   Widget build(BuildContext context) {
-    final numbers = catalogueNumbers(
+    final total = number(v['vod_total'], 0, max: 100000);
+    final plan = RoutePlan(
       ls,
-      total: number(v['vod_total'], 0, max: 100000) > 0
-          ? number(v['vod_total'], 0, max: 100000)
-          : null,
+      [for (final (i, l) in ls.indexed) routeKey(owners[i], l)],
+      workKey(v),
+      routeMemory,
     );
-    final matches = [
-      for (int i = 0; i < eps.length; i++)
-        if (filter.isEmpty ||
-            eps[i].name.toLowerCase().contains(filter.toLowerCase()))
-          i,
-    ];
+    final numbers = ls.isEmpty
+        ? <PlayTarget>[]
+        : plan.catalogue(line, total: total > 0 ? total : null);
+    final isSeries = numbers.length >= 2;
+    final allEpisodes = !selectedLine && isSeries;
+    final grid = allEpisodes
+        ? numbers
+        : [for (var i = 0; i < eps.length; i++) (line: line, index: i)];
+    String name(PlayTarget t) => ls[t.line].episodes[t.index].name;
+    final matches = grid
+        .where(
+          (t) =>
+              filter.isEmpty ||
+              name(t).toLowerCase().contains(filter.toLowerCase()),
+        )
+        .toList();
+    String routeName(int i) => [
+      if (alternatives.length > 1) str(owners[i]['site']['name']),
+      ls[i].name,
+    ].join(' · ');
+    final compact = MediaQuery.sizeOf(context).height < 735;
     final shown = (reverse ? matches.reversed : matches)
         .skip(chunk * chunkSize)
         .take(chunkSize);
@@ -401,10 +414,26 @@ class _Detail extends State<Detail> {
                   ],
                 ),
               ),
-              const Divider(height: 1, color: edge),
+              Divider(height: 1, color: edge),
               Expanded(
                 child: page([
-                  info(),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(17),
+                    child: Stack(
+                      children: [
+                        Positioned.fill(child: _Atmosphere(v, detail: true)),
+                        Padding(
+                          padding: const EdgeInsets.all(18),
+                          child: info(),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (!compact && str(v['vod_actor']).isNotEmpty)
+                    _castRow(
+                      str(v['vod_actor']),
+                      (name) => Navigator.pop(context, name),
+                    ),
                   gap,
                   if (expanding) const LinearProgressIndicator(minHeight: 2),
                   if (busy)
@@ -415,8 +444,6 @@ class _Detail extends State<Detail> {
                     if (ls.isEmpty && error.isEmpty && !expanding)
                       empty('暂无可播放剧集，请尝试切换站点', () => load(v, force: true))
                     else if (ls.isNotEmpty) ...[
-                      const Divider(color: edge),
-                      gap,
                       Row(
                         children: [
                           Expanded(
@@ -429,8 +456,80 @@ class _Detail extends State<Detail> {
                               max: 1,
                             ),
                           ),
+                          if (ls.length > 1)
+                            PopupMenuButton<int>(
+                              tooltip: '选择播放线路',
+                              initialValue: selectedLine ? line : -1,
+                              onSelected: (i) => setState(() {
+                                selectedLine = i >= 0;
+                                if (i < 0) {
+                                  restore();
+                                } else {
+                                  chooseLine(i, preserve: true);
+                                }
+                              }),
+                              itemBuilder: (_) => [
+                                const PopupMenuItem(
+                                  value: -1,
+                                  child: Text('自动选线'),
+                                ),
+                                for (final (i, l) in ls.indexed)
+                                  PopupMenuItem(
+                                    value: i,
+                                    child: label(
+                                      '${routeName(i)}  ·  ${l.episodes.length} 集',
+                                      max: 2,
+                                    ),
+                                  ),
+                              ],
+                              child: Container(
+                                constraints: BoxConstraints(
+                                  maxWidth:
+                                      MediaQuery.sizeOf(context).width < 920
+                                      ? 155
+                                      : 285,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: pale,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      selectedLine
+                                          ? Icons.lock_outline
+                                          : Icons.alt_route_rounded,
+                                      color: blue,
+                                      size: 16,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: label(
+                                        selectedLine
+                                            ? routeName(line)
+                                            : '自动选线 · ${ls.length} 条',
+                                        color: blue,
+                                        max: 1,
+                                        bold: true,
+                                      ),
+                                    ),
+                                    Icon(
+                                      Icons.expand_more,
+                                      size: 16,
+                                      color: blue,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          gap,
                           SizedBox(
-                            width: 175,
+                            width: 157,
                             child: TextField(
                               controller: filterField,
                               decoration: InputDecoration(
@@ -466,18 +565,6 @@ class _Detail extends State<Detail> {
                         ],
                       ),
                       gap,
-                      flow([
-                        for (final (i, l) in ls.indexed)
-                          tab(
-                            '${alternatives.length > 1 ? '${owners[i]["site"]["name"]} · ' : ''}${l.name}  ${l.episodes.length}',
-                            line == i,
-                            () => setState(() {
-                              selectedLine = true;
-                              chooseLine(i, preserve: true);
-                            }),
-                          ),
-                      ]),
-                      gap,
                       if (matches.length > chunkSize) ...[
                         flow([
                           for (int k = 0; k * chunkSize < matches.length; k++)
@@ -495,18 +582,19 @@ class _Detail extends State<Detail> {
                         flow([
                           for (final i in shown)
                             Tooltip(
-                              message: eps[i].name,
+                              message: '${name(i)} · ${routeName(i.line)}',
                               child: ConstrainedBox(
                                 constraints: const BoxConstraints(
                                   minWidth: 94,
                                   maxWidth: 260,
                                 ),
                                 child: btn(
-                                  eps[i].name,
-                                  () => play(i),
+                                  name(i),
+                                  () => play(i.index, source: i.line),
                                   primary:
                                       !needEpisode &&
-                                      i == episode &&
+                                      i.index == episode &&
+                                      i.line == line &&
                                       previous != null,
                                 ),
                               ),
@@ -514,6 +602,11 @@ class _Detail extends State<Detail> {
                         ]),
                     ],
                   ],
+                  if (compact && str(v['vod_actor']).isNotEmpty)
+                    _castRow(
+                      str(v['vod_actor']),
+                      (name) => Navigator.pop(context, name),
+                    ),
                 ]),
               ),
             ],

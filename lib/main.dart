@@ -18,17 +18,29 @@ part 'timeline.dart';
 part 'settings.dart';
 part 'cards.dart';
 part 'shell.dart';
+part 'discover.dart';
+part 'query.dart';
 part 'detail.dart';
 part 'live.dart';
 part 'sites.dart';
 
 final box = Box();
 final messenger = GlobalKey<ScaffoldMessengerState>();
-const blue = Color(0xff2563eb),
-    ink = Color(0xff1b2333),
-    grey = Color(0xff66748b),
-    edge = Color(0xffe3e8ef),
-    pale = Color(0xffeef4ff);
+bool get night =>
+    box.data['appearance'] == 'dark' ||
+    box.data['appearance'] == 'system' &&
+        WidgetsBinding.instance.platformDispatcher.platformBrightness ==
+            Brightness.dark;
+Color get blue => night ? const Color(0xff71d4ef) : const Color(0xff1063c4);
+Color get ink => night ? const Color(0xfff4f2ea) : const Color(0xff182434);
+Color get grey => night ? const Color(0xffa8b2b8) : const Color(0xff5f6d7e);
+Color get edge => night ? const Color(0xff33393e) : const Color(0xffe1e7ef);
+Color get pale => night ? const Color(0xff193946) : const Color(0xffe4f1ff);
+Color get surface => night ? const Color(0xff1c2023) : Colors.white;
+Color get backdrop => night ? const Color(0xff121416) : const Color(0xfffafbfd);
+Color get subtle => night ? const Color(0xff24292c) : const Color(0xffeef2f7);
+Color get amber => night ? const Color(0xffffca76) : const Color(0xffa15c0b);
+const displayFont = 'SimSun';
 const gap = SizedBox(height: 16, width: 16);
 void toast(Object msg) => messenger.currentState
   ?..hideCurrentSnackBar()
@@ -90,9 +102,41 @@ Future<void> startApplication() async {
   runApp(App(version: version));
 }
 
-class App extends StatelessWidget {
+class App extends StatefulWidget {
   const App({super.key, this.version = ''});
   final String version;
+  @override
+  State<App> createState() => _App();
+}
+
+class _App extends State<App> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangePlatformBrightness() {
+    if (box.data['appearance'] == 'system') setState(() {});
+  }
+
+  void appearance(String value) {
+    final previous = box.data['appearance'];
+    box.data['appearance'] = value;
+    if (!saveChanges()) {
+      box.data['appearance'] = previous;
+      return;
+    }
+    setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
@@ -103,22 +147,28 @@ class App extends StatelessWidget {
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     theme: ThemeData(
       fontFamily: 'Microsoft YaHei UI',
-      scaffoldBackgroundColor: Colors.white,
+      brightness: night ? Brightness.dark : Brightness.light,
+      scaffoldBackgroundColor: backdrop,
       focusColor: pale,
       tooltipTheme: const TooltipThemeData(
         waitDuration: Duration(milliseconds: 400),
       ),
-      colorScheme: ColorScheme.fromSeed(seedColor: blue).copyWith(
-        primary: blue,
-        surface: Colors.white,
-        onSurface: ink,
-        outline: edge,
-      ),
+      colorScheme:
+          ColorScheme.fromSeed(
+            seedColor: blue,
+            brightness: night ? Brightness.dark : Brightness.light,
+          ).copyWith(
+            primary: blue,
+            surface: surface,
+            onPrimary: night ? const Color(0xff10242e) : Colors.white,
+            onSurface: ink,
+            outline: edge,
+          ),
       visualDensity: VisualDensity.compact,
       dividerColor: edge,
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: const Color(0xfff7f9fc),
+        fillColor: subtle,
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 14,
@@ -126,7 +176,7 @@ class App extends StatelessWidget {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(9),
-          borderSide: const BorderSide(color: blue, width: 1.4),
+          borderSide: BorderSide(color: blue, width: 1.4),
         ),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(9),
@@ -145,14 +195,14 @@ class App extends StatelessWidget {
         ),
       ),
     ),
-    home: Shell(version: version),
+    home: Shell(version: widget.version),
   );
 }
 
 Widget label(
   Object? s, {
   double size = 13,
-  Color color = ink,
+  Color? color,
   bool bold = false,
   int? max,
 }) => Text(
@@ -161,7 +211,7 @@ Widget label(
   overflow: max == null ? null : TextOverflow.ellipsis,
   style: TextStyle(
     fontSize: size,
-    color: color,
+    color: color ?? ink,
     fontWeight: bold ? FontWeight.w600 : FontWeight.normal,
     height: 1.5,
   ),
@@ -174,16 +224,15 @@ Widget heading(String name, [String sub = '']) => Column(
     gap,
   ],
 );
-Widget panel(Widget child, {Color color = Colors.white, double pad = 16}) =>
-    Container(
-      padding: EdgeInsets.all(pad),
-      decoration: BoxDecoration(
-        color: color,
-        border: Border.all(color: edge),
-        borderRadius: BorderRadius.circular(13),
-      ),
-      child: child,
-    );
+Widget panel(Widget child, {Color? color, double pad = 16}) => Container(
+  padding: EdgeInsets.all(pad),
+  decoration: BoxDecoration(
+    color: color ?? surface,
+    border: Border.all(color: edge),
+    borderRadius: BorderRadius.circular(13),
+  ),
+  child: child,
+);
 Widget flow(List<Widget> children) => Wrap(
   spacing: 8,
   runSpacing: 8,
@@ -217,7 +266,7 @@ Widget btn(
 
 Widget tab(String name, bool selected, VoidCallback action) => TextButton(
   style: TextButton.styleFrom(
-    backgroundColor: selected ? pale : const Color(0xfff7f9fc),
+    backgroundColor: selected ? pale : subtle,
     foregroundColor: selected ? blue : ink,
     padding: const EdgeInsets.symmetric(horizontal: 14),
   ),
@@ -237,7 +286,7 @@ Widget empty(String message, [VoidCallback? retry]) => Center(
   child: Padding(
     padding: const EdgeInsets.all(22),
     child: flow([
-      const Icon(Icons.info_outline, color: grey, size: 18),
+      Icon(Icons.info_outline, color: grey, size: 18),
       label(message, color: grey, max: 3),
       if (retry != null) btn('重试', retry),
     ]),
@@ -245,9 +294,9 @@ Widget empty(String message, [VoidCallback? retry]) => Center(
 );
 Widget poster(J v) {
   final url = str(v['vod_pic']);
-  const placeholder = ColoredBox(
+  final placeholder = ColoredBox(
     color: pale,
-    child: Center(
+    child: const Center(
       child: Icon(Icons.movie_outlined, color: Color(0xff9bb2db), size: 32),
     ),
   );
@@ -268,9 +317,14 @@ Widget poster(J v) {
 }
 
 Future<void> detail(BuildContext context, J v) async {
-  await Navigator.push(context, MaterialPageRoute(builder: (_) => Detail(v)));
-  if (context.mounted) {
-    context.findAncestorStateOfType<_Shell>()?.updateLibrary();
+  final shell = context.findAncestorStateOfType<_Shell>();
+  final term = await Navigator.push<String>(
+    context,
+    MaterialPageRoute(builder: (_) => Detail(v)),
+  );
+  if (shell != null && shell.mounted) {
+    shell.updateLibrary();
+    if (term != null && term.isNotEmpty) shell.submit(term);
   }
 }
 
@@ -301,15 +355,25 @@ Future<void> batch<T>(Iterable<T> items, Future<void> Function(T) work) async {
 class Catalog extends StatefulWidget {
   final String? query;
   final String siteId, type;
-  const Catalog({this.query, this.siteId = '', this.type = '', super.key});
+  final SearchRange range;
+  final String anchor;
+  const Catalog({
+    this.range = SearchRange.all,
+    this.anchor = '',
+    this.query,
+    this.siteId = '',
+    this.type = '',
+    super.key,
+  });
   @override
   State<Catalog> createState() => _Catalog();
 }
 
 class _Catalog extends State<Catalog> {
   bool get search => widget.query != null;
+  RequestScope? runScope;
   late final available = search
-      ? box.enabled.where((s) => !off(s['searchable'])).toList()
+      ? searchSites(box.enabled, widget.range, widget.anchor)
       : box.cms;
   late String site = widget.siteId, t = widget.type;
   final results = <String, List<J>>{}, errors = <String, String>{};
@@ -344,9 +408,11 @@ class _Catalog extends State<Catalog> {
   final scroll = ScrollController();
   late bool filter = box.data['filter'] != false;
   String sort = '综合';
+  bool collapse = false;
   @override
   void dispose() {
     generation++;
+    runScope?.cancel();
     scroll.dispose();
     super.dispose();
   }
@@ -363,6 +429,8 @@ class _Catalog extends State<Catalog> {
 
   Future<void> load({bool force = false, bool retry = false}) async {
     final run = ++generation;
+    runScope?.cancel();
+    final scope = runScope = RequestScope();
     if (search && widget.query!.isEmpty) return;
     final retryIds = errors.keys.toSet();
     final targets = available
@@ -392,7 +460,12 @@ class _Catalog extends State<Catalog> {
         var cats = maps(result?['class']);
         if (cats.isEmpty) {
           cats = maps(
-            (await box.fetch(s, categories: true, force: force))['class'],
+            (await box.fetch(
+              s,
+              categories: true,
+              force: force,
+              scope: scope,
+            ))['class'],
           );
         }
         if (!active()) return;
@@ -422,6 +495,7 @@ class _Catalog extends State<Catalog> {
           wd: widget.query ?? '',
           pg: pg,
           t: category ?? t,
+          scope: scope,
           force: force,
         );
         if (!active()) return;
@@ -447,6 +521,10 @@ class _Catalog extends State<Catalog> {
   void selectSite(String id) {
     if (id == site) return;
     setState(() => site = id);
+    final shell = context.findAncestorStateOfType<_Shell>();
+    if (shell != null && id.isNotEmpty && shell.range == SearchRange.all) {
+      shell.selectAnchor(id);
+    }
     if (!search) {
       choose('', '');
       return;
@@ -474,7 +552,10 @@ class _Catalog extends State<Catalog> {
       videos.sort((a, b) => str(b['vod_year']).compareTo(str(a['vod_year'])));
     }
     final groups = combined;
-    return page([
+    final wide =
+        MediaQuery.sizeOf(context).width >= 1120 && available.length > 3;
+    final rail = wide && !collapse;
+    final body = page([
       heading(
         search ? '聚合搜索' : '分类浏览',
         search
@@ -486,25 +567,67 @@ class _Catalog extends State<Catalog> {
       else if (search && widget.query!.isEmpty)
         empty('在顶部输入片名并按回车搜索')
       else ...[
-        flow([
-          tab('全部站点', site.isEmpty, () => selectSite('')),
-          for (final s in available)
-            tab(
-              '${s["name"]}${errors.containsKey(s["uid"])
-                  ? " ×"
-                  : search
-                  ? "  ${results[s["uid"]]?.length ?? 0}"
-                  : ""}',
-              site == s['uid'],
-              () => selectSite(s['uid']),
+        if (!rail && available.length <= 7)
+          flow([
+            if (wide)
+              IconButton(
+                tooltip: '展开站点栏',
+                onPressed: () => setState(() => collapse = false),
+                icon: const Icon(Icons.view_sidebar_outlined),
+              ),
+            tab('全部站点', site.isEmpty, () => selectSite('')),
+            for (final s in available)
+              tab(
+                '${s["name"]}${errors.containsKey(s["uid"])
+                    ? " ×"
+                    : search
+                    ? "  ${results[s["uid"]]?.length ?? 0}"
+                    : ""}',
+                site == s['uid'],
+                () => selectSite(s['uid']),
+              ),
+            IconButton(
+              tooltip: '重新请求',
+              onPressed: busy ? null : () => load(force: true),
+              icon: const Icon(Icons.refresh, size: 19),
             ),
-          IconButton(
-            tooltip: '重新请求',
-            onPressed: busy ? null : () => load(force: true),
-            icon: const Icon(Icons.refresh, size: 19),
+          ])
+        else if (!rail)
+          Row(
+            children: [
+              if (wide)
+                IconButton(
+                  tooltip: '展开站点栏',
+                  onPressed: () => setState(() => collapse = false),
+                  icon: const Icon(Icons.view_sidebar_outlined),
+                ),
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  isExpanded: true,
+                  initialValue: site,
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.layers_outlined),
+                    labelText: '筛选站点',
+                  ),
+                  items: [
+                    const DropdownMenuItem(value: '', child: Text('全部站点')),
+                    for (final s in available)
+                      DropdownMenuItem(
+                        value: str(s['uid']),
+                        child: label(s['name'], max: 1),
+                      ),
+                  ],
+                  onChanged: (v) => selectSite(v ?? ''),
+                ),
+              ),
+              IconButton(
+                tooltip: '重新请求',
+                onPressed: busy ? null : () => load(force: true),
+                icon: const Icon(Icons.refresh_rounded),
+              ),
+            ],
           ),
-        ]),
-        gap,
+        if (!rail) gap,
         if (!search) ...[
           flow([
             tab('最近更新', major.isEmpty, () => choose('', '')),
@@ -553,7 +676,20 @@ class _Catalog extends State<Catalog> {
           ],
         ]),
         gap,
-        if (busy) ...[const LinearProgressIndicator(minHeight: 2), gap],
+        if (busy) ...[
+          Row(
+            children: [
+              const Expanded(child: LinearProgressIndicator(minHeight: 2)),
+              gap,
+              btn('停止请求', () {
+                generation++;
+                runScope?.cancel();
+                setState(() => busy = false);
+              }, icon: Icons.stop_circle_outlined),
+            ],
+          ),
+          gap,
+        ],
         if (errors.isNotEmpty)
           ExpansionTile(
             trailing: TextButton(
@@ -601,6 +737,86 @@ class _Catalog extends State<Catalog> {
           ),
       ],
     ], controller: scroll);
+    if (!rail) return body;
+    return Row(
+      children: [
+        SizedBox(
+          width: 174,
+          child: ColoredBox(
+            color: surface,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 4, 10),
+                  child: Row(
+                    children: [
+                      Expanded(child: label('站点', size: 15, bold: true)),
+                      IconButton(
+                        tooltip: '重新请求',
+                        onPressed: busy ? null : () => load(force: true),
+                        icon: const Icon(Icons.refresh_rounded, size: 18),
+                      ),
+                      IconButton(
+                        tooltip: '收起站点栏',
+                        onPressed: () => setState(() => collapse = true),
+                        icon: const Icon(Icons.last_page_rounded, size: 18),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    primary: false,
+                    padding: const EdgeInsets.symmetric(horizontal: 9),
+                    itemCount: available.length + 1,
+                    itemBuilder: (_, i) {
+                      final s = i == 0 ? null : available[i - 1],
+                          id = str(s?['uid']);
+                      final name = s == null ? '全部站点' : str(s['name']);
+                      return Tooltip(
+                        message: name,
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          selected: site == id,
+                          selectedTileColor: pale,
+                          title: label(
+                            name,
+                            max: 1,
+                            bold: site == id,
+                            color: site == id ? blue : ink,
+                          ),
+                          trailing: errors.containsKey(id)
+                              ? const Icon(
+                                  Icons.error_outline,
+                                  color: Colors.deepOrange,
+                                  size: 16,
+                                )
+                              : results.containsKey(id)
+                              ? label(
+                                  results[id]!.length,
+                                  color: grey,
+                                  size: 12,
+                                )
+                              : null,
+                          onTap: () => selectSite(id),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        VerticalDivider(color: edge, width: 1),
+        Expanded(child: body),
+      ],
+    );
   }
 }
 
@@ -684,9 +900,7 @@ class _Library extends State<Library> {
   Widget build(BuildContext context) {
     final key = recent ? 'history' : 'favorites';
     final items = maps(box.data[key]);
-    final videos = items
-        .where((v) => title(v).toLowerCase().contains(q))
-        .toList();
+    final videos = items.where((v) => titleIndex.matches(title(v), q)).toList();
     return page([
       heading(
         '收藏与历史',

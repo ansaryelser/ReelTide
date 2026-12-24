@@ -19,6 +19,16 @@ void main() {
       expect(plan.find('第8集', prefer: 0, excluded: {0, 2}), isNull);
       expect(plan.find('EP8', prefer: 0, excluded: {0}, pinned: true), isNull);
       expect(plan.adjacent(0, 1, 1, pinned: true), isNull);
+      expect(plan.catalogue(0), [
+        (line: 0, index: 0),
+        (line: 0, index: 1),
+        (line: 1, index: 1),
+        (line: 0, index: 2),
+      ]);
+      expect(plan.catalogue(2, total: 8), [
+        (line: 2, index: 2),
+        (line: 2, index: 1),
+      ]);
       expect(plan.adjacent(0, 1, 1), (line: 1, index: 1));
       expect(plan.adjacent(1, 1, 1), (line: 1, index: 0));
       expect(plan.adjacent(1, 1, -1), (line: 0, index: 1));

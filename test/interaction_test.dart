@@ -168,6 +168,65 @@ void main() {
     }, _Network()),
   );
   testWidgets(
+    '深浅外观保存并在窄窗中用首字母选择本地建议',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      box.data['history'] = [
+        {
+          'site': {'uid': 'x', 'name': '本机'},
+          'vod_id': '1',
+          'vod_name': '潮汐来信',
+        },
+      ];
+      await app(t, width: 760, height: 520);
+      await t.tap(find.byTooltip('外观'));
+      await t.pumpAndSettle();
+      await click(t, '深色');
+      expect(box.data['appearance'], 'dark');
+      expect(
+        Theme.of(t.element(find.byType(Shell))).brightness,
+        Brightness.dark,
+      );
+      final input = find.byType(EditableText).first;
+      await t.enterText(input, 'cxlx');
+      await t.pump(const Duration(milliseconds: 180));
+      await t.pumpAndSettle();
+      expect(find.text('本地片名建议'), findsOneWidget);
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await t.sendKeyEvent(LogicalKeyboardKey.enter);
+      await t.pumpAndSettle();
+      expect(t.widget<EditableText>(input).controller.text, '潮汐来信');
+      expect(find.text('2 个源'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    }, _Network()),
+  );
+  testWidgets(
+    '多站点侧栏可收起，切换站点后可以只请求本站',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      final list = box.data['sources'][0]['sites'] as List;
+      for (int i = 0; i < 8; i++) {
+        list.add({
+          'key': 'n$i',
+          'name': '本地站点 $i',
+          'api': 'https://example.invalid/$i',
+        });
+      }
+      await app(t);
+      await click(t, '分类浏览');
+      await click(t, '本地站点 0');
+      await t.tap(find.byTooltip('收起站点栏'));
+      await t.pumpAndSettle();
+      expect(find.byTooltip('展开站点栏'), findsOneWidget);
+      await t.tap(find.byTooltip('搜索范围 · 全部 · 本地站点 0'));
+      await t.pumpAndSettle();
+      await click(t, '本站 · 本地站点 0');
+      await t.enterText(find.byType(EditableText).first, '远山');
+      await t.testTextInput.receiveAction(TextInputAction.search);
+      await t.pumpAndSettle();
+      expect(find.textContaining('1 / 1 个站点已完成'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    }, _Network()),
+  );
+  testWidgets(
     '多源分类与翻页',
     (t) => HttpOverrides.runWithHttpOverrides(() async {
       await app(t);

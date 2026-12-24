@@ -182,7 +182,7 @@ class _PosterCard extends State<PosterCard> {
                 const SizedBox(width: 4),
                 label(
                   '★ ${rating.toStringAsFixed(1)}',
-                  color: const Color(0xffb26509),
+                  color: amber,
                   bold: true,
                   size: 12,
                 ),

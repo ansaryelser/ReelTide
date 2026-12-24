@@ -16,7 +16,8 @@ class _Shell extends State<Shell> {
   final versions = List.filled(7, 0);
   int index = 0;
   bool slim = box.data['slim'] == true, busy = false, history = false;
-  String query = '', siteId = '', type = '';
+  String query = '', siteId = '', type = '', anchor = '';
+  SearchRange range = SearchRange.all;
   static const names = ['首页', '分类浏览', '聚合搜索', '电视直播', '收藏与历史', '影视源', '设置'];
   static const icons = [
     Icons.home_outlined,
@@ -53,6 +54,7 @@ class _Shell extends State<Shell> {
       visited.add(n);
       if (site != null) {
         siteId = site;
+        if (range == SearchRange.all) anchor = site;
         type = t;
         versions[1]++;
       }
@@ -88,6 +90,7 @@ class _Shell extends State<Shell> {
     return KeyEventResult.ignored;
   }
 
+  void selectAnchor(String id) => setState(() => anchor = id);
   void focusSearch() {
     searchFocus.requestFocus();
     search.selection = TextSelection(
@@ -123,6 +126,10 @@ class _Shell extends State<Shell> {
         visited.removeWhere((n) => n != index && n != 6);
         if (index < 5) versions[index]++;
         siteId = type = '';
+        if (!box.enabled.any((s) => s['uid'] == anchor)) {
+          range = SearchRange.all;
+          anchor = '';
+        }
       });
     }
   }
@@ -174,14 +181,17 @@ class _Shell extends State<Shell> {
   Widget content(int i) => switch (i) {
     0 => home(),
     1 => Catalog(siteId: siteId, type: type),
-    2 => query.isEmpty ? searchStart() : Catalog(query: query),
+    2 =>
+      query.isEmpty
+          ? searchStart()
+          : Catalog(query: query, range: range, anchor: anchor),
     3 => const Live(),
     4 => Library(history),
     5 => Sites(updateCounts),
     _ => Settings(updateCounts),
   };
   Widget searchStart() => page([
-    heading('聚合搜索', '输入片名后按回车，同时搜索所有已启用的站点。'),
+    heading('聚合搜索', '输入片名后按回车，可切换本站、同组或全部站点。'),
     if (recentTerms.isNotEmpty) ...[
       label('本次搜索', size: 16, bold: true),
       gap,
@@ -198,7 +208,7 @@ class _Shell extends State<Shell> {
           padding: const EdgeInsets.only(top: 56),
           child: Column(
             children: [
-              const Icon(Icons.manage_search_outlined, size: 54, color: blue),
+              Icon(Icons.manage_search_outlined, size: 54, color: blue),
               gap,
               label('按 Ctrl + K 快速定位搜索框', color: grey),
               gap,
@@ -213,7 +223,7 @@ class _Shell extends State<Shell> {
     return SizedBox(
       width: narrow ? 66 : 188,
       child: ColoredBox(
-        color: const Color(0xfff9fafe),
+        color: surface,
         child: Column(
           children: [
             SizedBox(
@@ -250,8 +260,8 @@ class _Shell extends State<Shell> {
                 children: [
                   for (int i = 0; i < names.length; i++) ...[
                     if (i == 5)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
                           horizontal: 8,
                           vertical: 14,
                         ),
@@ -263,9 +273,7 @@ class _Shell extends State<Shell> {
                         message: narrow ? names[i] : '',
                         child: Material(
                           borderRadius: BorderRadius.circular(10),
-                          color: index == i
-                              ? const Color(0xffe5edff)
-                              : Colors.transparent,
+                          color: index == i ? pale : Colors.transparent,
                           child: InkWell(
                             onTap: () => go(i),
                             borderRadius: BorderRadius.circular(10),
@@ -339,57 +347,33 @@ class _Shell extends State<Shell> {
             alignment: Alignment.centerLeft,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 620),
-              child: ValueListenableBuilder<TextEditingValue>(
-                valueListenable: search,
-                builder: (c, value, _) => TextField(
-                  controller: search,
-                  focusNode: searchFocus,
-                  style: const TextStyle(fontSize: 14),
-                  textInputAction: TextInputAction.search,
-                  decoration: InputDecoration(
-                    hintText: narrow ? '搜索影片、剧集、动漫' : '搜索影片、剧集、动漫…',
-                    hintStyle: const TextStyle(color: grey),
-                    prefixIcon: IconButton(
-                      tooltip: '搜索',
-                      icon: const Icon(Icons.search_rounded, size: 21),
-                      onPressed: () => submit(search.text),
-                    ),
-                    suffixIcon: value.text.isEmpty
-                        ? Padding(
-                            padding: const EdgeInsets.only(right: 12),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                label('Ctrl + K', color: grey, size: 12),
-                              ],
-                            ),
-                          )
-                        : Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: '清空搜索',
-                                onPressed: () {
-                                  search.clear();
-                                  if (index == 2) setState(() => query = '');
-                                  focusSearch();
-                                },
-                                icon: const Icon(Icons.close, size: 16),
-                              ),
-                              TextButton(
-                                onPressed: () => submit(search.text),
-                                child: const Text('搜索'),
-                              ),
-                            ],
-                          ),
-                  ),
-                  onSubmitted: submit,
-                ),
+              child: _QueryField(
+                input: search,
+                focus: searchFocus,
+                recent: recentTerms,
+                submit: submit,
+                clear: () {
+                  search.clear();
+                  if (index == 2) setState(() => query = '');
+                  focusSearch();
+                },
               ),
             ),
           ),
         ),
-        gap,
+        const SizedBox(width: 8),
+        _SearchRangeButton(anchor, range, (value, uid) {
+          setState(() {
+            anchor = uid;
+            range = value;
+          });
+          if (index == 2 && query.isNotEmpty) {
+            submit(query);
+          } else {
+            focusSearch();
+          }
+        }),
+        const SizedBox(width: 8),
         Tooltip(
           message: '同步所有启用的配置源',
           child: TextButton.icon(
@@ -402,6 +386,21 @@ class _Shell extends State<Shell> {
                 : const Icon(Icons.sync, size: 18),
             label: Text(busy ? '同步中…' : '同步配置'),
           ),
+        ),
+        PopupMenuButton<String>(
+          tooltip: '外观',
+          icon: Icon(
+            night ? Icons.dark_mode_outlined : Icons.light_mode_outlined,
+            size: 20,
+          ),
+          initialValue: str(box.data['appearance'] ?? 'light'),
+          onSelected: (v) =>
+              context.findAncestorStateOfType<_App>()?.appearance(v),
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'light', child: Text('浅色')),
+            PopupMenuItem(value: 'dark', child: Text('深色')),
+            PopupMenuItem(value: 'system', child: Text('跟随系统')),
+          ],
         ),
         if (!narrow && widget.version.isNotEmpty) ...[
           gap,
@@ -427,12 +426,12 @@ class _Shell extends State<Shell> {
           body: Row(
             children: [
               navigation(narrow, auto),
-              const VerticalDivider(width: 1, color: edge),
+              VerticalDivider(width: 1, color: edge),
               Expanded(
                 child: Column(
                   children: [
                     topBar(narrow),
-                    const Divider(height: 1, color: edge),
+                    Divider(height: 1, color: edge),
                     Expanded(
                       child: IndexedStack(
                         index: index,
@@ -509,6 +508,8 @@ class _Shell extends State<Shell> {
         ],
       ),
       gap,
+      if (rows.isNotEmpty && box.data['spotlight'] != false)
+        _Spotlight(rows, visible: index == 0),
       if (hist.isNotEmpty) ...[
         Row(
           children: [
@@ -578,7 +579,7 @@ class _Shell extends State<Shell> {
           Column(
             children: [
               gap,
-              const Icon(Icons.video_library_outlined, size: 38, color: blue),
+              Icon(Icons.video_library_outlined, size: 38, color: blue),
               gap,
               label('暂无可展示的首页栏目', size: 18, bold: true),
               gap,
@@ -591,7 +592,7 @@ class _Shell extends State<Shell> {
               gap,
             ],
           ),
-          color: const Color(0xfff8faff),
+          color: surface,
         ),
       for (final (i, r) in rows.indexed)
         Shelf(
@@ -734,7 +735,7 @@ class _Shelf extends State<Shelf> {
                               Expanded(
                                 child: Container(
                                   decoration: BoxDecoration(
-                                    color: const Color(0xfff1f4f9),
+                                    color: subtle,
                                     borderRadius: BorderRadius.circular(10),
                                   ),
                                 ),
@@ -743,7 +744,7 @@ class _Shelf extends State<Shelf> {
                               Container(
                                 height: 12,
                                 width: width * 0.65,
-                                color: const Color(0xffedf1f7),
+                                color: subtle,
                               ),
                               const SizedBox(height: 28),
                             ],

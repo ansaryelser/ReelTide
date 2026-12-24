@@ -152,6 +152,26 @@ class RoutePlan {
   final RouteMemory memory;
   RoutePlan(this.routes, this.keys, this.work, this.memory)
     : assert(routes.length == keys.length);
+
+  /// Build the numbered catalogue in one pass per line. Keep non-numeric
+  /// extras available in the per-line view instead of mixing them into totals.
+  List<PlayTarget> catalogue(int preferred, {int? total}) {
+    final entries = <int, PlayTarget>{};
+    for (final l in [preferred, ...ranked().where((i) => i != preferred)]) {
+      final local = <int, int?>{};
+      for (final (i, entry) in routes[l].episodes.indexed) {
+        final n = int.tryParse(episodeKey(entry.name));
+        if (n == null || n <= 0 || total != null && n > total) continue;
+        local[n] = local.containsKey(n) ? null : i;
+      }
+      for (final e in local.entries) {
+        if (e.value != null) entries[e.key] ??= (line: l, index: e.value!);
+      }
+    }
+    final order = entries.keys.toList()..sort();
+    return [for (final n in order) entries[n]!];
+  }
+
   List<int> ranked() {
     final first = memory.preferred(work);
     final order = List<int>.generate(routes.length, (i) => i);

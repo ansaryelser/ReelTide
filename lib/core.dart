@@ -5,9 +5,11 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart';
 import 'package:html/parser.dart' as html;
 import 'package:xml/xml.dart';
+import 'package:lpinyin/lpinyin.dart';
 
 part 'playback.dart';
 part 'requests.dart';
+part 'search.dart';
 part 'tuning.dart';
 
 typedef J = Map<String, dynamic>;
@@ -166,7 +168,7 @@ class Box {
   int get cachedCount => _cache.length;
   void invalidate() {
     _epoch++;
-    routeMemory.clear();
+    titleIndex.clear();
     _cache.clear();
     _loading.clear();
     _size = 0;

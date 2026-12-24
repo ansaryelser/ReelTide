@@ -590,7 +590,7 @@ class _Watch extends State<Watch> {
             const SizedBox(width: 6),
           ],
           Flexible(child: label(text, color: blue, bold: true, max: 1)),
-          const Icon(Icons.expand_more, color: blue, size: 16),
+          Icon(Icons.expand_more, color: blue, size: 16),
         ],
       ),
     );
