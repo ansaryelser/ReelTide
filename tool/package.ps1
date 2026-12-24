@@ -2,6 +2,7 @@ param(
     [string]$Flutter = 'flutter',
     [string]$Dart = 'dart',
     [string]$OutputDirectory,
+    [switch]$VerifyCompanion,
     [switch]$SkipBuild
 )
 $ErrorActionPreference = 'Stop'
@@ -76,6 +77,13 @@ try {
             }
         }
     } finally { $zip.Dispose() }
+    if ($VerifyCompanion) {
+        # Resolve hosts relative to the installed EXE, including paths with spaces.
+        $expanded = Join-Path $project ('build\portable test ' + [guid]::NewGuid().ToString('N'))
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($tmp, $expanded)
+        & $Flutter test --no-pub --reporter expanded "--dart-define=PORTABLE_CHECK=$expanded" tool/package_test.dart
+        if ($LASTEXITCODE -ne 0) { throw 'Portable companion validation failed' }
+    }
     Copy-Item -LiteralPath $tmp -Destination $output -Force
     $hash = (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash
     "$hash  $name" | Set-Content -LiteralPath "$output.sha256" -Encoding Ascii

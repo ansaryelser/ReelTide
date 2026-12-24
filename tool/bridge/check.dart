@@ -9,7 +9,9 @@ Future<void> main() async {
   final samples = Directory('${root.path}/samples');
   final work = await Directory.systemTemp.createTemp('reeltide-bridge-test-');
   final suffix = Platform.isWindows ? '.exe' : '';
-  final home = Platform.environment['JAVA_HOME'];
+  final home =
+      Platform.environment['JAVA_HOME_17_X64'] ??
+      Platform.environment['JAVA_HOME'];
   String jdk(String command) =>
       home == null || home.isEmpty ? command : '$home/bin/$command$suffix';
   Future<void> run(String command, List<String> args) async {

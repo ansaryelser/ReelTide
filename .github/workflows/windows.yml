@@ -71,7 +71,7 @@ jobs:
       - name: Package and verify version, files and checksum
         shell: pwsh
         run: |
-          .\tool\package.ps1 -SkipBuild
+          .\tool\package.ps1 -SkipBuild -VerifyCompanion
           git diff --exit-code -- pubspec.lock windows/flutter
 
       - name: Upload portable ZIP and SHA-256
