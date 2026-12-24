@@ -1,0 +1,313 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:reeltide/main.dart';
+import 'package:reeltide/core.dart';
+
+class _Headers extends Fake implements HttpHeaders {
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) {}
+}
+
+class _Response extends Stream<List<int>> implements HttpClientResponse {
+  final J body;
+  _Response(this.body);
+  @override
+  int get statusCode => 200;
+  @override
+  StreamSubscription<List<int>> listen(
+    void Function(List<int>)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) => Stream.value(utf8.encode(jsonEncode(body))).listen(
+    onData,
+    onError: onError,
+    onDone: onDone,
+    cancelOnError: cancelOnError,
+  );
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Request extends Fake implements HttpClientRequest {
+  final Uri url;
+  _Request(this.url);
+  @override
+  HttpHeaders get headers => _Headers();
+  @override
+  Future<HttpClientResponse> close() async {
+    final q = url.queryParameters;
+    final items = [
+      for (int i = 0; i < 201; i++) '第${i + 1}集\$https://test.invalid/$i.mp4',
+    ].join('#');
+    final title = q['wd'] ?? '测试剧';
+    return _Response({
+      'class': [
+        {'type_id': 1, 'type_name': '电影片', 'type_pid': 0},
+        {'type_id': 6, 'type_name': '动作片', 'type_pid': 1},
+      ],
+      'pagecount': 2,
+      'list': [
+        {
+          'vod_id': 'a',
+          'vod_name': title,
+          'vod_content': '测试简介' * 90,
+          'vod_year': '2025',
+          'vod_remarks': q['t'] == '6'
+              ? '动作分类'
+              : q['pg'] == '2'
+              ? '第二页'
+              : '更新',
+          'vod_play_from': r'web$$$m3u8',
+          'vod_play_url': items + r'$$$' + items,
+        },
+        if (q['wd'] != null) {'vod_id': 'b', 'vod_name': '$title 预告片'},
+      ],
+    });
+  }
+}
+
+class _Client extends Fake implements HttpClient {
+  @override
+  Future<HttpClientRequest> openUrl(String method, Uri url) async =>
+      _Request(url);
+  @override
+  void close({bool force = false}) {}
+}
+
+class _Network extends HttpOverrides {
+  @override
+  HttpClient createHttpClient(SecurityContext? context) => _Client();
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory dir;
+  setUp(() {
+    dir = Directory.systemTemp.createTempSync();
+    box.file = File('${dir.path}/test.json');
+    box.invalidate();
+    box.data = {
+      'sources': [
+        {
+          'name': '测试订阅',
+          'path': 'test.source',
+          'sites': [
+            for (final n in ['甲站', '乙站'])
+              {
+                'key': n,
+                'name': n,
+                'api': 'https://${n == "甲站" ? "a" : "b"}.invalid/api',
+              },
+          ],
+          'lives': [
+            {
+              'name': '内嵌列表',
+              'channels': [
+                for (int i = 0; i < 150; i++)
+                  {
+                    'name': '频道 $i',
+                    'urls': ['http://test.invalid/$i'],
+                  },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+  });
+  tearDown(() {
+    dir.deleteSync(recursive: true);
+  });
+  Future<void> app(
+    WidgetTester t, {
+    double width = 1280,
+    double height = 720,
+  }) async {
+    t.view.physicalSize = Size(width, height);
+    t.view.devicePixelRatio = 1;
+    await t.pumpWidget(const App());
+    await t.pumpAndSettle();
+  }
+
+  Future<void> click(WidgetTester t, String s) async {
+    final f = find.text(s).first;
+    await t.ensureVisible(f);
+    await t.tap(f);
+    await t.pumpAndSettle();
+  }
+
+  testWidgets(
+    'Ctrl+K 切页搜索、回车、去重与保留搜索结果',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      await app(t);
+      await click(t, '分类浏览');
+      await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await t.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await t.pumpAndSettle();
+      final input = find.byType(EditableText).first;
+      expect(t.widget<EditableText>(input).focusNode.hasFocus, isTrue);
+      await t.enterText(input, '星海');
+      await t.testTextInput.receiveAction(TextInputAction.search);
+      await t.pumpAndSettle();
+      expect(find.text('星海 预告片'), findsNothing);
+      expect(find.text('2 个源'), findsOneWidget);
+      await click(t, '隐藏解说与预告  2');
+      expect(find.text('星海 预告片'), findsOneWidget);
+      await click(t, '首页');
+      await click(t, '聚合搜索');
+      expect(find.text('星海 预告片'), findsOneWidget);
+      await t.tap(find.byTooltip('清空搜索'));
+      await t.pumpAndSettle();
+      expect(find.text('本次搜索'), findsOneWidget);
+    }, _Network()),
+  );
+  testWidgets(
+    '多源分类与翻页',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      await app(t);
+      await click(t, '分类浏览');
+      await click(t, '电影');
+      expect(find.text('动作分类'), findsOneWidget);
+      await click(t, '最近更新');
+      await click(t, '下一页');
+      expect(find.text('第二页'), findsOneWidget);
+    }, _Network()),
+  );
+  testWidgets(
+    '长剧详情、分页选集、倒序和收藏',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      await app(t);
+      await click(t, '测试剧');
+      expect(find.text('第60集'), findsOneWidget);
+      expect(find.text('第61集'), findsNothing);
+      await click(t, '61 – 120');
+      expect(find.text('第61集'), findsOneWidget);
+      await click(t, '倒序');
+      expect(find.text('第201集'), findsOneWidget);
+      await click(t, '收藏');
+      expect(maps(box.data['favorites']), hasLength(1));
+      await click(t, '返回');
+      await click(t, '收藏与历史');
+      expect(find.text('测试剧'), findsOneWidget);
+    }, _Network()),
+  );
+  testWidgets(
+    '直播内嵌列表、收藏与筛选',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      await app(t);
+      await click(t, '电视直播');
+      expect(find.text('频道 0'), findsOneWidget);
+      await t.tap(find.byTooltip('收藏频道').first);
+      await t.pumpAndSettle();
+      await click(t, '我的频道');
+      expect(find.text('频道 0'), findsOneWidget);
+      expect(find.text('频道 1'), findsNothing);
+      await click(t, '内嵌列表');
+      await t.enterText(find.byType(TextField).last, '频道 145');
+      await t.pumpAndSettle();
+      expect(find.text('频道 145'), findsWidgets);
+      expect(find.text('频道 0'), findsNothing);
+    }, _Network()),
+  );
+  testWidgets(
+    '最小窗口长站名、长账号和筛选器无溢出',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      box.data['sources'][0]['sites'][0]['name'] = '影视站' * 55;
+      await app(t, width: 742, height: 480);
+      expect(t.takeException(), isNull);
+      for (final icon in [
+        Icons.grid_view_rounded,
+        Icons.live_tv_outlined,
+        Icons.layers_outlined,
+        Icons.tune_rounded,
+      ]) {
+        await t.tap(find.byIcon(icon).first);
+        await t.pumpAndSettle();
+        expect(t.takeException(), isNull);
+      }
+    }, _Network()),
+  );
+
+  testWidgets(
+    '收藏撤销和首页更新',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      final item = {
+        'vod_id': '1',
+        'vod_name': '单条收藏',
+        'site': {'uid': 'A', 'name': '示例'},
+      };
+      box.data['favorites'] = [item];
+      box.data['history'] = [
+        {...item, 'episode': '第 2 集', 'position': 200, 'ratio': 0.2},
+      ];
+      await app(t);
+      await click(t, '收藏与历史');
+      await t.tap(find.byTooltip('移除'));
+      await t.pumpAndSettle();
+      expect(maps(box.data['favorites']), isEmpty);
+      await click(t, '撤销');
+      expect(maps(box.data['favorites']), hasLength(1));
+      await click(t, '观看历史');
+      await click(t, '清空历史');
+      await click(t, '确认');
+      expect(maps(box.data['history']), isEmpty);
+      await click(t, '首页');
+      expect(find.text('继续观看'), findsNothing);
+    }, _Network()),
+  );
+  testWidgets(
+    '启用与停用影视源后首页栏目立即刷新',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      await app(t);
+      await click(t, '影视源');
+      expect(box.enabled, hasLength(2));
+      await t.tap(find.byType(Switch).first);
+      await t.pumpAndSettle();
+      expect(box.enabled, hasLength(1));
+      await click(t, '首页');
+      expect(find.text('甲站 · 最近更新'), findsNothing);
+      expect(find.text('乙站 · 最近更新'), findsOneWidget);
+    }, _Network()),
+  );
+  testWidgets(
+    '设置校验失败不落盘，修正后立即生效',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      await app(t);
+      await click(t, '设置');
+      await click(t, '通用与播放');
+      final n = find.widgetWithText(TextField, '并发请求数');
+      await t.enterText(n, '80');
+      await t.pumpAndSettle();
+      await click(t, '保存设置');
+      expect(box.parallel, 6);
+      await t.enterText(n, '12');
+      await t.pumpAndSettle();
+      await click(t, '保存设置');
+      expect(box.parallel, 12);
+      expect(jsonDecode(box.file.readAsStringSync())['parallel'], 12);
+      await click(t, 'AI 看点');
+      await click(t, '数据与缓存');
+      await click(t, '清理缓存');
+      expect(box.cachedCount, 0);
+    }, _Network()),
+  );
+  testWidgets(
+    '窄窗口的长片名、选集、返回和收起侧栏',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      await app(t, width: 742, height: 480);
+      await click(t, '测试剧');
+      await click(t, '展开简介');
+      await click(t, '返回');
+      expect(t.takeException(), isNull);
+      await t.tap(find.byIcon(Icons.search).first);
+      await t.pumpAndSettle();
+      expect(find.text('按 Ctrl + K 快速定位搜索框'), findsOneWidget);
+    }, _Network()),
+  );
+}

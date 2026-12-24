@@ -1,0 +1,25 @@
+param([string]$Flutter = 'flutter')
+$ErrorActionPreference = 'Stop'
+Push-Location (Resolve-Path (Join-Path $PSScriptRoot '..'))
+try {
+    $dir = Join-Path $env:TEMP 'tvbox-qa-stream'
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $mp4 = Join-Path $dir 'test.mp4'
+    $hls = Join-Path $dir 'vod.m3u8'
+    & ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=320x180:rate=24 -t 10 -an -g 48 -c:v libx264 -movflags +faststart $mp4
+    if ($LASTEXITCODE -ne 0) { throw 'MP4 fixture failed' }
+    & ffmpeg -loglevel error -y -i $mp4 -c copy -f hls -hls_time 2 -hls_list_size 0 $hls
+    if ($LASTEXITCODE -ne 0) { throw 'HLS fixture failed' }
+    & $Flutter build windows --debug --target tool/playback_check.dart
+    if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+    $process = Start-Process -FilePath '.\build\windows\x64\runner\Debug\ReelTide.exe' -WindowStyle Hidden -PassThru
+    if (!$process.WaitForExit(90000)) {
+        $process.Kill()
+        throw 'Native playback test timed out'
+    }
+    $report = Get-Content -LiteralPath (Join-Path $dir 'check.txt')
+    Write-Output $report
+    if ($process.ExitCode -ne 0 -or $report[-1] -ne 'PASS') { throw 'Native playback test failed' }
+} finally {
+    Pop-Location
+}

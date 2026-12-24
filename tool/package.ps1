@@ -1,0 +1,65 @@
+param(
+    [string]$Flutter = 'flutter',
+    [switch]$SkipBuild
+)
+$ErrorActionPreference = 'Stop'
+$project = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+Push-Location $project
+try {
+    if (-not $SkipBuild) {
+        & $Flutter build windows --release --target lib/main.dart
+        if ($LASTEXITCODE -ne 0) { throw 'Flutter build failed' }
+    }
+    $source = Join-Path $project 'build\windows\x64\runner\Release'
+    $stage = Join-Path $project ('build\package-' + [guid]::NewGuid().ToString('N'))
+    $data = Join-Path $stage 'data'
+    New-Item -ItemType Directory -Path $data -Force | Out-Null
+    # Ship only these binaries. The first-run screen fetches libmpv and ANGLE.
+    $binary = @(
+        'ReelTide.exe', 'flutter_windows.dll', 'media_kit_video_plugin.dll',
+        'media_kit_libs_windows_video_plugin.dll', 'volume_controller_plugin.dll'
+    )
+    foreach ($file in $binary) {
+        Copy-Item -LiteralPath (Join-Path $source $file) -Destination $stage
+    }
+    $native = Join-Path $source 'native_assets.json'
+    if (Test-Path -LiteralPath $native) { Copy-Item -LiteralPath $native -Destination $stage }
+    # The rest of data/ may contain personal subscriptions, history and API keys.
+    foreach ($asset in 'app.so', 'icudtl.dat', 'flutter_assets') {
+        Copy-Item -LiteralPath (Join-Path $source "data\$asset") -Destination $data -Recurse
+    }
+    foreach ($doc in 'LICENSE', 'docs\START-HERE.txt', 'docs\third-party.md') {
+        Copy-Item -LiteralPath $doc -Destination $stage
+    }
+
+    $name = 'ReelTide-Windows-x64.zip'
+    $output = Join-Path $project $name
+    $tmp = Join-Path $project ('build\' + $name)
+    Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $tmp -CompressionLevel Optimal -Force
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($tmp)
+    try {
+        $entries = $zip.Entries.FullName -replace '\\','/'
+        $required = $binary + @(
+            'data/app.so','data/icudtl.dat','data/flutter_assets/assets/public-sources.json',
+            'data/flutter_assets/NOTICES.Z', 'LICENSE', 'START-HERE.txt', 'third-party.md'
+        )
+        foreach ($file in $required) {
+            if ($entries -notcontains $file) { throw "Missing file $file" }
+        }
+        foreach ($file in $entries) {
+            if ($file -match '\.(exe|dll|7z|zip)$' -and $file -notin $binary) {
+                throw "Unexpected binary $file"
+            }
+            if ($file -match '(^|/)(tvbox\.json|.*\.tmp|.*\.log|.*\.damaged-.*|\.env.*|.*\.(pem|key|pfx))$') {
+                throw "Found private data in portable build: $file"
+            }
+        }
+    } finally { $zip.Dispose() }
+    Copy-Item -LiteralPath $tmp -Destination $output -Force
+    $hash = (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash
+    "$hash  $name" | Set-Content -LiteralPath "$output.sha256" -Encoding Ascii
+    Write-Output $output
+    Write-Output $hash
+} finally {
+    Pop-Location
+}

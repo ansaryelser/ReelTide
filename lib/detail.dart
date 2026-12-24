@@ -1,0 +1,437 @@
+part of 'main.dart';
+
+class Detail extends StatefulWidget {
+  final J video;
+  const Detail(this.video, {super.key});
+  @override
+  State<Detail> createState() => _Detail();
+}
+
+class _Detail extends State<Detail> {
+  late J v = widget.video;
+  bool busy = true, reverse = false, expanded = false, generating = false;
+  String error = '', filter = '', summary = '', description = '';
+  int line = 0, episode = 0, serial = 0, chunk = 0;
+  static const chunkSize = 60;
+  final filterField = TextEditingController();
+  List<Line> ls = [];
+  List<Episode> get eps => ls.isEmpty ? [] : ls[line].episodes;
+  J? previous;
+  @override
+  void initState() {
+    super.initState();
+    load(v);
+  }
+
+  @override
+  void dispose() {
+    filterField.dispose();
+    super.dispose();
+  }
+
+  void chooseLine(int index, {bool preserve = false}) {
+    if (ls.isEmpty) return;
+    final before = preserve ? eps[episode].name : str(previous?['episode']);
+    line = index;
+    episode = matchEpisode(eps, before, fallback: preserve ? episode : 0);
+    chunk = (reverse ? eps.length - 1 - episode : episode) ~/ chunkSize;
+    filterField.clear();
+    filter = '';
+  }
+
+  void restore() {
+    previous = box.find('history', v);
+    if (ls.isEmpty) return;
+    var best = ls.indexWhere((l) => l.name == previous?['line']);
+    if (best < 0) {
+      best = ls.indexWhere((l) => l.name.toLowerCase().contains('m3u8'));
+    }
+    if (best < 0) {
+      best = ls.indexWhere(
+        (l) => l.episodes.first.url.toLowerCase().contains('.m3u8'),
+      );
+    }
+    chooseLine(best < 0 ? 0 : best);
+  }
+
+  Future<void> load(J item, {bool force = false}) async {
+    final id = ++serial;
+    setState(() {
+      v = item;
+      busy = true;
+      error = summary = filter = '';
+      line = episode = chunk = 0;
+      filterField.clear();
+      expanded = generating = false;
+      ls = [];
+      previous = null;
+      description = clean(v['vod_content']);
+    });
+    try {
+      final res = await box.fetch(
+        item['site'],
+        ids: str(item['vod_id']),
+        force: force,
+      );
+      if (!mounted || id != serial) return;
+      final full = maps(
+        res['list'],
+      ).where((e) => str(e['vod_id']) == str(item['vod_id'])).firstOrNull;
+      if (full == null) throw Exception('站点未返回该影片的详情');
+      v = {
+        ...item,
+        ...full,
+        if (str(full['vod_pic']).isEmpty) 'vod_pic': item['vod_pic'],
+      };
+    } catch (e) {
+      if (id == serial) error = friendly(e);
+    }
+    if (!mounted || id != serial) return;
+    ls = lines(v);
+    description = clean(v['vod_content']);
+    restore();
+    setState(() => busy = false);
+  }
+
+  Future<void> ai() async {
+    final id = serial;
+    setState(() {
+      summary = '正在生成…';
+      generating = true;
+    });
+    try {
+      final res = jsonDecode(
+        await box.get(
+          box.data['endpoint'],
+          post: {
+            'model': box.data['model'],
+            'messages': [
+              {
+                'role': 'user',
+                'content': '请根据以下资料给出简短中文无剧透看点，不要编造：${title(v)} $description',
+              },
+            ],
+          },
+          token: box.data['token'],
+        ),
+      );
+      if (mounted && id == serial) {
+        setState(() => summary = str(res['choices'][0]['message']['content']));
+      }
+    } catch (e) {
+      if (mounted && id == serial) {
+        setState(() => summary = '生成失败 · ${friendly(e)}');
+      }
+    } finally {
+      if (mounted && id == serial) setState(() => generating = false);
+    }
+  }
+
+  Future<void> play(int i) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => Watch(video: v, lines: ls, line: line, index: i),
+      ),
+    );
+    if (!mounted) return;
+    final saved = box.find('history', v);
+    setState(() {
+      if (saved != null && saved != previous) {
+        restore();
+      } else {
+        episode = i;
+      }
+    });
+  }
+
+  void favorite(bool remove) {
+    try {
+      final choices = maps(widget.video['alternates']);
+      box.record('favorites', {
+        ...v,
+        if (choices.length > 1) 'alternates': choices,
+      }, remove: remove);
+      setState(() {});
+      toast(remove ? '已取消收藏' : '已添加到收藏');
+    } on FileSystemException catch (e) {
+      toast(friendly(e));
+    }
+  }
+
+  Widget info() {
+    final fav = box.find('favorites', v) != null;
+    final score = double.tryParse(str(v['vod_score'])) ?? 0;
+    final resume = eps.isEmpty ? 0 : resumeSeconds(previous, eps[episode]);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(width: 166, height: 249, child: poster(v)),
+        gap,
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SelectableText(
+                title(v),
+                style: const TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w700,
+                  color: ink,
+                ),
+              ),
+              const SizedBox(height: 12),
+              flow([
+                if (score > 0 && score <= 10)
+                  label(
+                    '★ ${score.toStringAsFixed(1)}',
+                    color: const Color(0xffbc690b),
+                    bold: true,
+                    size: 17,
+                  ),
+                for (final k in [
+                  'vod_year',
+                  'vod_area',
+                  'type_name',
+                  'vod_remarks',
+                ])
+                  if (str(v[k]).isNotEmpty)
+                    Container(
+                      decoration: BoxDecoration(
+                        color: pale,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 4,
+                      ),
+                      child: label(
+                        v[k],
+                        max: 1,
+                        color: const Color(0xff40547b),
+                        size: 12,
+                      ),
+                    ),
+              ]),
+              gap,
+              for (final e in {'导演': 'vod_director', '主演': 'vod_actor'}.entries)
+                if (str(v[e.value]).isNotEmpty)
+                  Tooltip(
+                    message: str(v[e.value]),
+                    child: label('${e.key}   ${str(v[e.value])}', max: 2),
+                  ),
+              if (description.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                if (expanded || description.length <= 110)
+                  SelectableText(
+                    description,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: grey,
+                      height: 1.7,
+                    ),
+                  )
+                else
+                  label(description, color: grey, max: 3),
+                if (description.length > 110)
+                  TextButton(
+                    onPressed: () => setState(() => expanded = !expanded),
+                    child: Text(expanded ? '收起简介' : '展开简介'),
+                  ),
+              ],
+              gap,
+              flow([
+                btn(
+                  resume > 0
+                      ? '继续 · ${eps[episode].name}  ${clockText(resume)}'
+                      : '立即播放',
+                  eps.isEmpty || busy ? null : () => play(episode),
+                  primary: true,
+                  icon: Icons.play_arrow_rounded,
+                ),
+                btn(
+                  fav ? '已收藏' : '收藏',
+                  () => favorite(fav),
+                  icon: fav ? Icons.star : Icons.star_outline,
+                ),
+                if (str(box.data['endpoint']).isNotEmpty)
+                  btn('AI 看点', generating || busy ? null : ai),
+                if (ls.isNotEmpty)
+                  label('${ls.length} 条线路  ·  ${eps.length} 集', color: grey),
+              ]),
+              if (summary.isNotEmpty) ...[gap, SelectableText(summary)],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final alternatives = maps(widget.video['alternates']);
+    final matches = [
+      for (int i = 0; i < eps.length; i++)
+        if (filter.isEmpty ||
+            eps[i].name.toLowerCase().contains(filter.toLowerCase()))
+          i,
+    ];
+    final shown = (reverse ? matches.reversed : matches)
+        .skip(chunk * chunkSize)
+        .take(chunkSize);
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () =>
+            Navigator.maybePop(context),
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          body: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 22,
+                  vertical: 12,
+                ),
+                child: Row(
+                  children: [
+                    btn(
+                      '返回',
+                      () => Navigator.pop(context),
+                      icon: Icons.arrow_back,
+                    ),
+                    gap,
+                    Expanded(
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            label(
+                              alternatives.length > 1
+                                  ? '切换站点'
+                                  : v['site']['name'],
+                              color: grey,
+                            ),
+                            if (alternatives.length > 1)
+                              for (final alt in alternatives) ...[
+                                const SizedBox(width: 8),
+                                tab(
+                                  str(alt['site']['name']),
+                                  uid(alt) == uid(v),
+                                  () => load(alt),
+                                ),
+                              ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1, color: edge),
+              Expanded(
+                child: page([
+                  info(),
+                  gap,
+                  if (busy)
+                    const LinearProgressIndicator(minHeight: 2)
+                  else ...[
+                    if (error.isNotEmpty)
+                      empty(error, () => load(v, force: true)),
+                    if (ls.isEmpty && error.isEmpty)
+                      empty('暂无可播放剧集，请尝试切换站点', () => load(v, force: true))
+                    else if (ls.isNotEmpty) ...[
+                      const Divider(color: edge),
+                      gap,
+                      Row(
+                        children: [
+                          Expanded(child: label('选集', bold: true, size: 18)),
+                          SizedBox(
+                            width: 175,
+                            child: TextField(
+                              controller: filterField,
+                              decoration: InputDecoration(
+                                hintText: '筛选剧集',
+                                prefixIcon: const Icon(Icons.search, size: 19),
+                                suffixIcon: filter.isEmpty
+                                    ? null
+                                    : IconButton(
+                                        tooltip: '清空',
+                                        onPressed: () => setState(() {
+                                          filterField.clear();
+                                          filter = '';
+                                          chunk = 0;
+                                        }),
+                                        icon: const Icon(Icons.close, size: 15),
+                                      ),
+                              ),
+                              onChanged: (s) => setState(() {
+                                filter = s.trim();
+                                chunk = 0;
+                              }),
+                            ),
+                          ),
+                          gap,
+                          btn(
+                            reverse ? '正序' : '倒序',
+                            () => setState(() {
+                              reverse = !reverse;
+                              chunk = 0;
+                            }),
+                            icon: Icons.sort,
+                          ),
+                        ],
+                      ),
+                      gap,
+                      flow([
+                        for (final (i, l) in ls.indexed)
+                          tab(
+                            '${l.name}  ${l.episodes.length}',
+                            line == i,
+                            () => setState(() => chooseLine(i, preserve: true)),
+                          ),
+                      ]),
+                      gap,
+                      if (matches.length > chunkSize) ...[
+                        flow([
+                          for (int k = 0; k * chunkSize < matches.length; k++)
+                            tab(
+                              '${k * chunkSize + 1} – ${((k + 1) * chunkSize).clamp(1, matches.length)}',
+                              k == chunk,
+                              () => setState(() => chunk = k),
+                            ),
+                        ]),
+                        gap,
+                      ],
+                      if (matches.isEmpty)
+                        empty('没有匹配的剧集')
+                      else
+                        flow([
+                          for (final i in shown)
+                            Tooltip(
+                              message: eps[i].name,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  minWidth: 94,
+                                  maxWidth: 260,
+                                ),
+                                child: btn(
+                                  eps[i].name,
+                                  () => play(i),
+                                  primary: i == episode && previous != null,
+                                ),
+                              ),
+                            ),
+                        ]),
+                    ],
+                  ],
+                ]),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

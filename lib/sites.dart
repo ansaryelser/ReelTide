@@ -1,0 +1,284 @@
+part of 'main.dart';
+
+class Sites extends StatefulWidget {
+  final VoidCallback refresh;
+  const Sites(this.refresh, {super.key});
+  @override
+  State<Sites> createState() => _Sites();
+}
+
+class _Sites extends State<Sites> {
+  final results = <String, ({bool ok, int ms, String message})>{};
+  final testing = <String>{};
+  final scroll = ScrollController();
+  final field = TextEditingController();
+  String filter = '', mode = '全部';
+  bool busy = false, fastest = false;
+  int run = 0, done = 0, total = 0;
+  @override
+  void dispose() {
+    run++;
+    field.dispose();
+    scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> probe(J s, int id) async {
+    final key = str(s['uid']);
+    if (!mounted || id != run || testing.contains(key)) return;
+    setState(() => testing.add(key));
+    final t = Stopwatch()..start();
+    try {
+      final res = await box.fetch(
+        s,
+        wd: s['rules'] == null ? '' : '电影',
+        force: true,
+      );
+      final count = maps(res['list']).length;
+      if (id != run) return;
+      results[key] = (
+        ok: count > 0,
+        ms: t.elapsedMilliseconds,
+        message: count > 0 ? '$count 条影片' : '未匹配到影片',
+      );
+    } catch (e) {
+      if (id == run) {
+        results[key] = (
+          ok: false,
+          ms: t.elapsedMilliseconds,
+          message: friendly(e),
+        );
+      }
+    } finally {
+      if (mounted && id == run) {
+        setState(() {
+          testing.remove(key);
+          if (busy) done++;
+        });
+      }
+    }
+  }
+
+  Future<void> check(List<J> list) async {
+    final id = ++run;
+    setState(() {
+      busy = true;
+      total = list.length;
+      done = 0;
+    });
+    await batch(list, (s) => probe(s, id));
+    if (mounted && id == run) {
+      setState(() => busy = false);
+      toast('已完成 $done 个站点的测试');
+    }
+  }
+
+  void stop() {
+    run++;
+    setState(() {
+      busy = false;
+      testing.clear();
+    });
+  }
+
+  void change(J s, bool on) {
+    final before = box.data['disabled'];
+    final set = <String>{...(before as List? ?? []).whereType<String>()};
+    if (on) {
+      set.remove(s['uid']);
+    } else {
+      set.add(s['uid']);
+    }
+    box.data['disabled'] = set.toList();
+    if (!saveChanges()) {
+      box.data['disabled'] = before;
+      return;
+    }
+    widget.refresh();
+    setState(() {});
+  }
+
+  void top() {
+    if (scroll.hasClients) scroll.jumpTo(0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final list = box.sites;
+    final active = box.enabled.map((s) => s['uid']).toSet();
+    final filtered = list.where((s) {
+      final id = s['uid'];
+      if (!'${s['name']} ${s['api']}'.toLowerCase().contains(filter)) {
+        return false;
+      }
+      return switch (mode) {
+        '已启用' => active.contains(id),
+        '已停用' => !active.contains(id),
+        '异常' => results[id]?.ok == false,
+        _ => true,
+      };
+    }).toList();
+    if (fastest) {
+      int latency(J s) {
+        final r = results[s['uid']];
+        return r == null || !r.ok ? 999999 : r.ms;
+      }
+
+      filtered.sort((a, b) => latency(a).compareTo(latency(b)));
+    }
+    final targets = filtered.where((s) => web(str(s['api']))).toList();
+    return Padding(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: heading(
+                  '影视源',
+                  '${active.length} 个启用  ·  ${list.length} 个站点  ·  ${results.values.where((r) => r.ok).length} 个测试正常',
+                ),
+              ),
+              if (busy)
+                btn(
+                  '停止  $done / $total',
+                  stop,
+                  icon: Icons.stop_circle_outlined,
+                )
+              else
+                btn(
+                  mode == '全部' && filter.isEmpty ? '测试全部' : '测试当前列表',
+                  targets.isEmpty || testing.isNotEmpty
+                      ? null
+                      : () => check(targets),
+                  icon: Icons.speed_rounded,
+                  primary: true,
+                ),
+            ],
+          ),
+          flow([
+            SizedBox(
+              width: 210,
+              child: TextField(
+                controller: field,
+                decoration: InputDecoration(
+                  hintText: '搜索名称或地址',
+                  prefixIcon: const Icon(Icons.search, size: 18),
+                  suffixIcon: filter.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: '清空',
+                          onPressed: () {
+                            field.clear();
+                            top();
+                            setState(() => filter = '');
+                          },
+                          icon: const Icon(Icons.close, size: 15),
+                        ),
+                ),
+                onChanged: (v) {
+                  top();
+                  setState(() => filter = v.trim().toLowerCase());
+                },
+              ),
+            ),
+            for (final value in ['全部', '已启用', '已停用', '异常'])
+              tab(value, mode == value, () {
+                top();
+                setState(() => mode = value);
+              }),
+            FilterChip(
+              label: const Text('按延迟排序'),
+              selected: fastest,
+              onSelected: (v) {
+                top();
+                setState(() => fastest = v);
+              },
+            ),
+          ]),
+          gap,
+          if (busy) ...[
+            LinearProgressIndicator(
+              value: total == 0 ? 0 : done / total,
+              minHeight: 2,
+            ),
+            gap,
+          ],
+          Expanded(
+            child: filtered.isEmpty
+                ? empty(list.isEmpty ? '请先在设置中添加或启用订阅' : '没有匹配的影视源')
+                : ListView.separated(
+                    controller: scroll,
+                    itemCount: filtered.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    itemBuilder: (c, i) {
+                      final s = filtered[i];
+                      final id = s['uid'];
+                      final test = results[id];
+                      final supported = web(str(s['api']));
+                      final message = !supported
+                          ? '不支持此接口类型'
+                          : testing.contains(id)
+                          ? '正在请求…'
+                          : test == null
+                          ? '尚未测试'
+                          : test.ok
+                          ? '正常 · ${test.ms} ms · ${test.message}'
+                          : '异常 · ${test.message}';
+                      return panel(
+                        Row(
+                          children: [
+                            Switch(
+                              value: active.contains(id),
+                              onChanged: supported ? (v) => change(s, v) : null,
+                            ),
+                            gap,
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  label(
+                                    s['name'],
+                                    bold: true,
+                                    size: 15,
+                                    max: 1,
+                                  ),
+                                  label(
+                                    '${s["rules"] == null ? "CMS" : "网页规则"}  ·  ${s["api"]}',
+                                    color: grey,
+                                    max: 1,
+                                    size: 12,
+                                  ),
+                                  label(
+                                    message,
+                                    max: 2,
+                                    color: test == null || testing.contains(id)
+                                        ? grey
+                                        : test.ok
+                                        ? const Color(0xff158053)
+                                        : Colors.deepOrange,
+                                    size: 12,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            gap,
+                            btn(
+                              '测试',
+                              supported && !busy && !testing.contains(id)
+                                  ? () => probe(s, run)
+                                  : null,
+                            ),
+                          ],
+                        ),
+                        pad: 14,
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}

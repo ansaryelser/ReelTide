@@ -1,0 +1,28 @@
+映潮 ReelTide  ·  Windows x64
+https://github.com/ansaryelser/ReelTide
+
+将整个 ZIP 解压到可写目录，双击 ReelTide.exe。首次启动点击「下载并继续」，
+应用会从 GitHub 下载并验证 libmpv 与 ANGLE。无需管理员权限。
+缺少 MSVCP140.dll 或 VCRUNTIME140.dll 时，请安装 Microsoft Visual C++ x64 运行库。
+https://aka.ms/vs/17/release/vc_redist.x64.exe
+
+无法联网时，可在其他设备按 third-party.md 中的地址下载两个压缩包，核对 SHA-256，
+将文件清单中的 7 个 DLL 解压到 ReelTide.exe 同级目录。重新启动应用即可。
+请勿从陌生 DLL 下载站获取文件。
+
+内置示例订阅会访问第三方站点，可在「设置 → 配置源」停用或删除。
+升级前请备份 data/tvbox.json。文件可能包含订阅地址和明文 API 密钥，请勿分享。
+
+Extract the entire ZIP to a writable directory and run ReelTide.exe.
+Select 下载并继续 (Download and continue) to install the playback components
+from their upstream GitHub releases. No administrator rights are required.
+If Windows reports a missing MSVCP140.dll or VCRUNTIME140.dll, install the
+Microsoft Visual C++ x64 runtime from the Microsoft link above.
+
+For offline setup, download both archives listed in third-party.md on another
+computer. Verify their SHA-256 hashes, extract the seven listed DLLs next to
+ReelTide.exe, and launch it again.
+
+The sample subscription contacts third-party sites. Disable or remove it under
+设置 → 配置源 (Settings → Sources). Back up data/tvbox.json before upgrading.
+It can contain private subscription URLs and an unencrypted API key.

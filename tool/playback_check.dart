@@ -1,0 +1,202 @@
+import 'dart:async';
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:media_kit/media_kit.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+import 'package:reeltide/main.dart';
+import 'package:reeltide/core.dart';
+
+/// Native-only smoke test. Use an isolated store and silent local test patterns.
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await registerPlayer();
+  final dir = Directory('${Directory.systemTemp.path}/tvbox-qa-stream');
+  final result = File('${dir.path}/check.txt')..writeAsStringSync('');
+  void log(Object msg) =>
+      result.writeAsStringSync('$msg\n', mode: FileMode.append, flush: true);
+  Never fail(Object e) {
+    log('FAIL $e');
+    exit(1);
+  }
+
+  FlutterError.onError = (e) => fail(e.toString());
+  final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+  final files = {
+    for (final f in dir.listSync().whereType<File>())
+      if (RegExp(r'\.(m3u8|mp4|ts)$').hasMatch(f.path))
+        f.uri.pathSegments.last: f.readAsBytesSync(),
+  };
+  server.listen((r) async {
+    try {
+      final name = r.uri.pathSegments.last;
+      final resp = r.response;
+      final bytes = files[name];
+      if (bytes == null) {
+        resp.statusCode = 404;
+        await resp.close();
+        return;
+      }
+      resp.headers.contentType = ContentType.parse(
+        name.endsWith('ts')
+            ? 'video/mp2t'
+            : name.endsWith('m3u8')
+            ? 'application/vnd.apple.mpegurl'
+            : 'video/mp4',
+      );
+      final hdr = r.headers.value('range');
+      final start =
+          int.tryParse(hdr?.split('=').last.split('-').first ?? '') ?? 0;
+      if (hdr != null) {
+        resp.statusCode = 206;
+        resp.headers.set(
+          'Content-Range',
+          'bytes $start-${bytes.length - 1}/${bytes.length}',
+        );
+      }
+      resp.headers.set('Accept-Ranges', 'bytes');
+      resp.contentLength = bytes.length - start;
+      resp.add(bytes.sublist(start));
+      await resp.close();
+    } on SocketException {
+      /* Switching episodes closes the prior stream. */
+    }
+  });
+  final origin = 'http://127.0.0.1:${server.port}';
+  box.file = File('${dir.path}/check.json');
+  final v = <String, dynamic>{
+    'site': {'uid': 'fixture'},
+    'vod_id': 'test',
+    'vod_name': '本地原生回归',
+  };
+  final List<Line> source = [
+    (
+      name: 'MP4',
+      episodes: [
+        (name: '第01集', url: '$origin/test.mp4'),
+        (name: '第02集', url: '$origin/test.mp4?second'),
+      ],
+    ),
+    (
+      name: 'HLS',
+      episodes: [
+        (name: 'EP1', url: '$origin/vod.m3u8'),
+        (name: 'EP2', url: '$origin/vod.m3u8?second'),
+      ],
+    ),
+  ];
+  final key = GlobalKey<State<Watch>>();
+  runApp(
+    MaterialApp(
+      home: Watch(key: key, video: v, lines: source),
+    ),
+  );
+  await WidgetsBinding.instance.endOfFrame;
+  final dynamic state = key.currentState;
+  final Player player = state.player;
+  final VideoController controller = state.controller;
+  Future<void> until(
+    String name,
+    bool Function() check, {
+    int seconds = 13,
+  }) async {
+    final watch = Stopwatch()..start();
+    while (!check()) {
+      if (watch.elapsed.inSeconds > seconds) {
+        fail('$name timed out · ${state.error} · ${player.state.position}');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    log('OK $name ${player.state.position}');
+  }
+
+  try {
+    await controller.waitUntilFirstFrameRendered.timeout(
+      const Duration(seconds: 12),
+    );
+    log('OK first frame');
+    await until('MP4', () => player.state.position.inSeconds >= 3);
+    await player.pause();
+    await until(
+      'pause saved',
+      () => box.find('history', v)?['position'] != null,
+    );
+    final resume = box.find('history', v)!['position'];
+    state.switchLine(1);
+    await until(
+      'HLS resume',
+      () =>
+          state.line == 1 &&
+          state.started &&
+          player.state.position.inSeconds >= resume,
+    );
+    await player.setRate(1.5);
+    await until(
+      'auto-next',
+      () =>
+          state.index == 1 &&
+          state.started &&
+          player.state.position.inSeconds >= 1,
+    );
+    await player.pause();
+    await until(
+      'next saved',
+      () => box.find('history', v)?['episode'] == 'EP2',
+    );
+    await state.open(0, 0, restart: true);
+    await until(
+      'restart',
+      () =>
+          state.line == 0 &&
+          state.started &&
+          player.state.position.inSeconds == 1,
+    );
+    state.open(0, 1);
+    state.open(1, 0);
+    state.open(0, 0);
+    await until(
+      'rapid switches',
+      () =>
+          state.line == 0 &&
+          state.index == 0 &&
+          state.started &&
+          player.state.position.inSeconds > 0,
+    );
+    box.data['auto'] = false;
+    await player.seek(const Duration(seconds: 9));
+    await until(
+      'auto-next disabled',
+      () => player.state.completed && state.index == 0,
+    );
+    final liveKey = GlobalKey<State<Watch>>();
+    runApp(
+      MaterialApp(
+        home: Watch(
+          key: liveKey,
+          channel: '故障转移回归',
+          lines: [
+            (name: '无效线路', episodes: [(name: '频道', url: '$origin/404.m3u8')]),
+            (name: '备用线路', episodes: [(name: '频道', url: '$origin/vod.m3u8')]),
+          ],
+        ),
+      ),
+    );
+    await WidgetsBinding.instance.endOfFrame;
+    final dynamic live = liveKey.currentState;
+    if (live == null) fail('missing live widget');
+    await until(
+      'live failover',
+      () => live.line == 1 && live.started,
+      seconds: 17,
+    );
+    final Player stream = live.player;
+    await (live.controller as VideoController).waitUntilFirstFrameRendered
+        .timeout(const Duration(seconds: 5));
+    if (stream.state.width == null) fail('live video has no width');
+    log('OK live output ${stream.state.width} x ${stream.state.height}');
+    log('PASS');
+    await server.close(force: true);
+    exit(0);
+  } catch (e, stack) {
+    fail('$e\n$stack');
+  }
+}
