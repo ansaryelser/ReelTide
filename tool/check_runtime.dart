@@ -8,7 +8,7 @@ Future<void> main() async {
   if (!Platform.isWindows) throw UnsupportedError('Requires Windows');
   final directory = await Directory.systemTemp.createTemp('ReelTide 组件 ');
   try {
-    final runtime = PlayerRuntime(directory);
+    final runtime = PlayerRuntime(directory, onDiagnostic: stdout.writeln);
     if (runtime.ready) throw StateError('Expected an empty directory');
     var stage = '';
     await runtime.install((name, fraction) {

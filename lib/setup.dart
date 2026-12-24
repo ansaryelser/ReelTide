@@ -38,7 +38,7 @@ class _PlayerSetupState extends State<PlayerSetup> {
         busy = false;
         error = switch (e) {
           FileSystemException() => '无法写入文件，请将应用解压到可写目录。',
-          ProcessException() => 'Windows 无法解压组件，请参考包内的离线安装说明。',
+          ProcessException() => '无法解压组件。请安装 7-Zip 后重试，或按 START-HERE.txt 离线安装。',
           FormatException() => '组件校验失败，已停止安装。请重新下载。',
           _ => '无法下载组件，请检查 GitHub 连接后重试，或参考包内的离线安装说明。',
         };

@@ -11,6 +11,10 @@ The MIT license covers ReelTide's source. Third-party components retain their ow
 
 ## 播放组件 / Playback runtime
 
+应用优先使用 Windows 自带的 `tar.exe`，失败时会尝试默认安装目录中的 [7-Zip](https://www.7-zip.org/)。应用不会自行安装解压工具。
+
+The app uses Windows `tar.exe` first, then tries [7-Zip](https://www.7-zip.org/) if already installed in its default directory. It does not install extraction tools.
+
 Windows 发布包不含以下两个压缩包及其 DLL。首次启动经确认后，应用从原发布地址下载并校验文件。离线安装时，请用 `Get-FileHash -Algorithm SHA256` 核对压缩包，再将下列 DLL 解压到 `ReelTide.exe` 同级。
 
 The public ZIP omits the following native libraries. With your approval, the first-run screen downloads the exact archives selected by `media_kit_libs_windows_video` and verifies them before extraction. For offline installation, check each archive with `Get-FileHash -Algorithm SHA256` and extract the listed DLLs next to `ReelTide.exe`.

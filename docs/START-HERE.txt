@@ -6,6 +6,7 @@ https://github.com/ansaryelser/ReelTide
 缺少 MSVCP140.dll 或 VCRUNTIME140.dll 时，请安装 Microsoft Visual C++ x64 运行库。
 https://aka.ms/vs/17/release/vc_redist.x64.exe
 
+若系统解压工具不支持 7z，可从 https://www.7-zip.org/ 安装 7-Zip 到默认位置再重试。
 无法联网时，可在其他设备按 third-party.md 中的地址下载两个压缩包，核对 SHA-256，
 将文件清单中的 7 个 DLL 解压到 ReelTide.exe 同级目录。重新启动应用即可。
 请勿从陌生 DLL 下载站获取文件。
@@ -19,6 +20,8 @@ from their upstream GitHub releases. No administrator rights are required.
 If Windows reports a missing MSVCP140.dll or VCRUNTIME140.dll, install the
 Microsoft Visual C++ x64 runtime from the Microsoft link above.
 
+If Windows cannot extract 7z files, install 7-Zip from https://www.7-zip.org/
+in its default location and retry.
 For offline setup, download both archives listed in third-party.md on another
 computer. Verify their SHA-256 hashes, extract the seven listed DLLs next to
 ReelTide.exe, and launch it again.

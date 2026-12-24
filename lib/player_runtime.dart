@@ -45,8 +45,9 @@ const playerBundles = <PlayerBundle>[
 typedef SetupProgress = void Function(String stage, double fraction);
 
 class PlayerRuntime {
-  PlayerRuntime(this.directory);
+  PlayerRuntime(this.directory, {this.onDiagnostic});
   final Directory directory;
+  final void Function(String)? onDiagnostic;
 
   File _target(String name) => File('${directory.path}/$name');
 
@@ -90,7 +91,12 @@ class PlayerRuntime {
         }
         prior += bytes;
         update('校验并解压 ${bundle.name}', prior / total);
-        await extractVerified(bundle, archive, temp);
+        await extractVerified(
+          bundle,
+          archive,
+          temp,
+          onDiagnostic: onDiagnostic,
+        );
       }
       // Stage all downloads before publishing anything. A retry after an
       // interruption preserves existing files and only fills missing ones.
@@ -112,8 +118,9 @@ class PlayerRuntime {
   static Future<void> extractVerified(
     PlayerBundle bundle,
     File archive,
-    Directory stage,
-  ) async {
+    Directory stage, {
+    void Function(String)? onDiagnostic,
+  }) async {
     final path = archive.path;
     if (await archive.length() != bundle.bytes ||
         await Isolate.run(
@@ -123,24 +130,51 @@ class PlayerRuntime {
             bundle.digest) {
       throw const FormatException('SHA-256 校验失败，已停止安装');
     }
-    final tar = '${Platform.environment['SystemRoot']}/System32/tar.exe';
-    if (!await File(tar).exists()) {
-      throw const ProcessException('tar.exe', [], '找不到 Windows tar.exe');
-    }
-    final result = await Process.run(tar, [
-      '-xf',
-      path,
-      '-C',
-      stage.path,
-      ...bundle.files,
-    ]);
-    for (final name in bundle.files) {
-      final dll = File('${stage.path}/$name');
-      if (result.exitCode != 0 ||
-          !await dll.exists() ||
-          await dll.length() == 0) {
-        throw const ProcessException('tar.exe', [], '解压播放组件失败');
+    // Some Windows tar builds cannot read 7z archives or non-ASCII paths.
+    // Set the working directory via the native process API, keeping the tool's
+    // arguments ASCII. Only invoke absolute paths to known local extractors.
+    final input = archive.parent.absolute.path == stage.absolute.path
+        ? archive.uri.pathSegments.last
+        : archive.absolute.path;
+    final tools = <String, List<String>>{
+      if (Platform.environment['SystemRoot'] case final String root)
+        '$root/System32/tar.exe': ['-xf', input, ...bundle.files],
+      for (final dir in {
+        Platform.environment['ProgramFiles'],
+        Platform.environment['ProgramFiles(x86)'],
+      }.whereType<String>())
+        '$dir/7-Zip/7z.exe': ['e', '-y', '-aoa', input, ...bundle.files],
+    };
+    final errors = <String>[];
+    for (final tool in tools.entries) {
+      if (!await File(tool.key).exists()) continue;
+      final name = tool.key.split('/').last;
+      try {
+        final result = await Process.run(
+          tool.key,
+          tool.value,
+          workingDirectory: stage.absolute.path,
+        );
+        final complete = bundle.files.every((dll) {
+          final file = File('${stage.path}/$dll');
+          return file.existsSync() && file.lengthSync() > 0;
+        });
+        if (result.exitCode == 0 && complete) {
+          onDiagnostic?.call('${bundle.name} extracted with $name');
+          return;
+        }
+        errors.add(
+          '$name exit ${result.exitCode}: ${result.stderr.toString().trim()}',
+        );
+      } on ProcessException catch (error) {
+        errors.add('$name: ${error.message}');
       }
+      onDiagnostic?.call(errors.last);
     }
+    throw ProcessException(
+      'tar.exe / 7z.exe',
+      const [],
+      errors.isEmpty ? '未找到解压工具' : errors.join('\n'),
+    );
   }
 }
