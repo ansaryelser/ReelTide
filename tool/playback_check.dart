@@ -125,6 +125,36 @@ Future<void> main() async {
       () => box.find('history', v)?['position'] != null,
     );
     final resume = box.find('history', v)!['position'];
+    final dynamic view = state.viewKey.currentState;
+    final position = player.state.position;
+    final volume = player.state.volume;
+    view.click(const Offset(90, 90));
+    view.click(const Offset(92, 91));
+    await until('double-click full screen', () => view.full == true);
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    if (player.state.playing) fail('double click resumed video');
+    view.panelAt(1);
+    await until('temporary panel', () => view.overlay == true);
+    view.back();
+    if (view.overlay == true || view.full != true) fail('panel back order');
+    view.back();
+    await until('return from full screen', () => view.full == false);
+    await view.display('mini');
+    await until('mini', () => view.mini == true);
+    await Future<void>.delayed(const Duration(milliseconds: 550));
+    await view.display('normal');
+    await WidgetsBinding.instance.endOfFrame;
+    if (!identical(player, state.player) ||
+        player.state.position != position ||
+        player.state.volume != volume ||
+        player.state.playing) {
+      fail('display change lost playback context');
+    }
+    log('OK display modes preserve player, progress, volume and pause');
+    view.hold(true);
+    await until('hold to speed up', () => player.state.rate == 2);
+    view.hold(false);
+    await until('release speed', () => player.state.rate == 1);
     state.switchLine(1);
     await until(
       'HLS resume',

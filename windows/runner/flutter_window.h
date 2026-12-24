@@ -24,6 +24,13 @@ class FlutterWindow : public Win32Window {
                          LPARAM const lparam) noexcept override;
 
  private:
+  enum class DisplayMode { normal, fullscreen, mini };
+  bool ChangeDisplayMode(DisplayMode mode);
+  DisplayMode mode_ = DisplayMode::normal;
+  WINDOWPLACEMENT placement_{};
+  LONG_PTR style_ = 0;
+  bool was_topmost_ = false;
+
   // The project to run.
   flutter::DartProject project_;
 

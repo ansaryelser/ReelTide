@@ -3,6 +3,7 @@ import 'dart:ui' show AppExitResponse;
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:file_picker/file_picker.dart';
@@ -14,6 +15,7 @@ import 'player_runtime.dart';
 
 part 'setup.dart';
 part 'watch.dart';
+part 'player_view.dart';
 part 'timeline.dart';
 part 'settings.dart';
 part 'cards.dart';

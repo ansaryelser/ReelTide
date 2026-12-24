@@ -24,7 +24,9 @@ class Watch extends StatefulWidget {
 }
 
 class _Watch extends State<Watch> {
-  late final player = Player();
+  late final player = Player(
+    configuration: const PlayerConfiguration(libass: true),
+  );
   late final controller = VideoController(player);
   late int line = widget.line, index = widget.index;
   late bool pinned = widget.pinned;
@@ -64,7 +66,12 @@ class _Watch extends State<Watch> {
   bool adjusting = false;
 
   Future<void> adjustRate() async {
-    if (live || box.data['adaptiveSpeed'] == false || speed <= 1) return;
+    if (live ||
+        box.data['adaptiveSpeed'] == false ||
+        speed <= 1 ||
+        viewKey.currentState?.holding == true) {
+      return;
+    }
     final id = generation;
     final requested = speed;
     bool current() => valid(id) && active && started && speed == requested;
@@ -565,279 +572,13 @@ class _Watch extends State<Watch> {
     super.dispose();
   }
 
-  Future<void> pickEpisode() async {
-    final chosen = await showDialog<int>(
-      context: context,
-      builder: (context) =>
-          _EpisodeList(episodes: current.episodes, index: index),
-    );
-    if (chosen != null && mounted && chosen != index) open(line, chosen);
-  }
-
-  Widget option(String text, {IconData? icon}) {
-    return Container(
-      constraints: const BoxConstraints(maxWidth: 168),
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-      decoration: BoxDecoration(
-        color: pale,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[
-            Icon(icon, color: blue, size: 16),
-            const SizedBox(width: 6),
-          ],
-          Flexible(child: label(text, color: blue, bold: true, max: 1)),
-          Icon(Icons.expand_more, color: blue, size: 16),
-        ],
-      ),
-    );
-  }
-
-  Widget controls() => flow([
-    PopupMenuButton<int>(
-      tooltip: '切换线路',
-      initialValue: pinned ? line : -1,
-      onSelected: switchLine,
-      itemBuilder: (_) => [
-        const PopupMenuItem(value: -1, child: Text('自动选线')),
-        for (int i = 0; i < routes.length; i++)
-          PopupMenuItem(value: i, child: label(routeInfo(i), max: 2)),
-      ],
-      child: option(
-        routeLabel(line),
-        icon: pinned ? Icons.lock_outline : Icons.alt_route_rounded,
-      ),
-    ),
-    if (!live) ...[
-      IconButton(
-        tooltip: '上一集',
-        onPressed: adjacent(-1) != null ? () => navigate(-1) : null,
-        icon: const Icon(Icons.skip_previous_rounded),
-      ),
-      Tooltip(
-        message: '选集',
-        child: TextButton.icon(
-          onPressed: pickEpisode,
-          icon: const Icon(Icons.grid_view_rounded, size: 16),
-          label: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 140),
-            child: label(ep.name, max: 1, color: blue),
-          ),
-        ),
-      ),
-      IconButton(
-        tooltip: '下一集',
-        onPressed: adjacent(1) != null ? () => navigate(1) : null,
-        icon: const Icon(Icons.skip_next_rounded),
-      ),
-      PopupMenuButton<double>(
-        tooltip: '播放速度',
-        initialValue: speed,
-        onSelected: changeSpeed,
-        itemBuilder: (_) => [
-          for (final v in const [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0])
-            PopupMenuItem(value: v, child: Text('$v ×')),
-        ],
-        child: option(
-          effectiveSpeed == speed ? '$speed ×' : '$effectiveSpeed × · 自动',
-        ),
-      ),
-      IconButton(
-        tooltip: '从头播放',
-        onPressed: () => open(line, index, restart: true),
-        icon: const Icon(Icons.replay_rounded),
-      ),
-      if (parsers.isNotEmpty)
-        PopupMenuButton<int>(
-          tooltip: '选择解析接口',
-          onSelected: (i) {
-            nextMedia = null;
-            parser = i < 0 ? null : parsers[i];
-            open(line, index);
-          },
-          itemBuilder: (_) => [
-            const PopupMenuItem(value: -1, child: Text('自动 / 直连')),
-            for (final (i, p) in parsers.indexed)
-              PopupMenuItem(value: i, child: label(p['name'], max: 1)),
-          ],
-          child: option(parser?['name'] ?? '解析接口'),
-        ),
-    ],
-  ]);
-
-  @override
-  Widget build(BuildContext context) => CallbackShortcuts(
-    bindings: {
-      const SingleActivator(LogicalKeyboardKey.pageDown): () {
-        navigate(1);
-      },
-      const SingleActivator(LogicalKeyboardKey.pageUp): () {
-        navigate(-1);
-      },
-      const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): () =>
-          Navigator.maybePop(context),
-    },
-    child: Scaffold(
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: Row(
-              children: [
-                btn(
-                  '返回',
-                  () => Navigator.maybePop(context),
-                  icon: Icons.arrow_back,
-                ),
-                gap,
-                Expanded(
-                  child: label(
-                    widget.channel ?? '${title(widget.video!)}  ·  ${ep.name}',
-                    bold: true,
-                    size: 16,
-                    max: 1,
-                  ),
-                ),
-                if (live) ...[label('直播', color: Colors.red, bold: true), gap],
-                IconButton(
-                  tooltip: '复制播放地址',
-                  onPressed: () async {
-                    await Clipboard.setData(
-                      ClipboardData(text: url.isEmpty ? ep.url : url),
-                    );
-                    toast('播放地址已复制');
-                  },
-                  icon: const Icon(Icons.copy_outlined, size: 19),
-                ),
-                gap,
-                btn('外部播放', external, icon: Icons.open_in_new),
-              ],
-            ),
-          ),
-          Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                ColoredBox(
-                  color: Colors.black,
-                  child: Video(
-                    controller: controller,
-                    controls: MaterialDesktopVideoControls,
-                  ),
-                ),
-                if (adjusting) const ColoredBox(color: Colors.black),
-                if (opening && error.isEmpty)
-                  IgnorePointer(
-                    child: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.only(top: 104),
-                        child: label(status, color: Colors.white70, max: 1),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          if (error.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              child: Row(
-                children: [
-                  Expanded(child: label(error, color: Colors.red, max: 2)),
-                  gap,
-                  btn('重试', () => open(line, index, resume: resumeTarget)),
-                  if (widget.lines.length > 1) ...[
-                    gap,
-                    btn('恢复自动选线', () => switchLine(-1), primary: true),
-                  ],
-                ],
-              ),
-            ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-            child: controls(),
-          ),
-        ],
-      ),
-    ),
-  );
-}
-
-class _EpisodeList extends StatefulWidget {
-  final List<Episode> episodes;
-  final int index;
-  const _EpisodeList({required this.episodes, required this.index});
-  @override
-  State<_EpisodeList> createState() => _EpisodeListState();
-}
-
-class _EpisodeListState extends State<_EpisodeList> {
-  late final scroll = ScrollController(
-    initialScrollOffset: widget.index > 3 ? (widget.index - 3) * 44.0 : 0,
-  );
-  String filter = '';
-  @override
-  void dispose() {
-    scroll.dispose();
-    super.dispose();
+  final viewKey = GlobalKey<_PlayerViewState>();
+  void selectParser(int i) {
+    nextMedia = null;
+    parser = i < 0 ? null : parsers[i];
+    open(line, index, resume: started ? lastPosition ~/ 1000 : resumeTarget);
   }
 
   @override
-  Widget build(BuildContext context) {
-    final entries = widget.episodes.indexed
-        .where((e) => e.$2.name.toLowerCase().contains(filter))
-        .toList();
-    return AlertDialog(
-      title: Text('选集 · 共 ${widget.episodes.length} 集'),
-      content: SizedBox(
-        width: 360,
-        height: 400,
-        child: Column(
-          children: [
-            TextField(
-              decoration: const InputDecoration(
-                hintText: '筛选剧集',
-                prefixIcon: Icon(Icons.search),
-              ),
-              onChanged: (v) {
-                if (scroll.hasClients) scroll.jumpTo(0);
-                setState(() => filter = v.trim().toLowerCase());
-              },
-            ),
-            gap,
-            Expanded(
-              child: entries.isEmpty
-                  ? empty('无匹配结果')
-                  : ListView.builder(
-                      itemExtent: 44,
-                      controller: scroll,
-                      itemCount: entries.length,
-                      itemBuilder: (c, i) {
-                        final (idx, e) = entries[i];
-                        return ListTile(
-                          dense: true,
-                          selected: idx == widget.index,
-                          selectedTileColor: pale,
-                          title: label(
-                            e.name,
-                            bold: idx == widget.index,
-                            max: 1,
-                          ),
-                          trailing: idx == widget.index
-                              ? const Icon(Icons.play_arrow_rounded)
-                              : null,
-                          onTap: () => Navigator.pop(context, idx),
-                        );
-                      },
-                    ),
-            ),
-          ],
-        ),
-      ),
-      actions: [btn('关闭', () => Navigator.pop(context))],
-    );
-  }
+  Widget build(BuildContext context) => _PlayerView(this, key: viewKey);
 }
