@@ -110,32 +110,7 @@ class _PosterCard extends State<PosterCard> {
                         value: ratio.toDouble().clamp(0, 1),
                       ),
                     ),
-                  if (widget.rank != null)
-                    Positioned(
-                      top: 8,
-                      left: 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: widget.rank! <= 3
-                              ? const Color(0xffe5ba78)
-                              : const Color(0xdd132432),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: label(
-                          widget.rank.toString().padLeft(2, '0'),
-                          color: widget.rank! <= 3
-                              ? const Color(0xff312311)
-                              : Colors.white,
-                          bold: true,
-                          size: 13,
-                        ),
-                      ),
-                    )
-                  else if (count > 1)
+                  if (widget.rank == null && count > 1)
                     Positioned(
                       left: 8,
                       top: 8,
@@ -195,16 +170,54 @@ class _PosterCard extends State<PosterCard> {
             ),
           ),
           const SizedBox(height: 7),
-          Tooltip(
-            message: title(v),
-            waitDuration: const Duration(milliseconds: 600),
-            child: label(
-              title(v),
-              bold: true,
-              size: 14,
-              max: 1,
-              color: active ? blue : ink,
-            ),
+          Row(
+            children: [
+              if (widget.rank case final rank?) ...[
+                Semantics(
+                  label: '第 $rank 名',
+                  excludeSemantics: true,
+                  child: Container(
+                    constraints: const BoxConstraints(minWidth: 23),
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: rank <= 3
+                          ? (night
+                                ? const Color(0xfff1c07a)
+                                : const Color(0xff925206))
+                          : subtle,
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: label(
+                      rank.toString().padLeft(2, '0'),
+                      color: rank <= 3
+                          ? (night ? const Color(0xff312311) : Colors.white)
+                          : grey,
+                      bold: true,
+                      size: 11,
+                      max: 1,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+              ],
+              Expanded(
+                child: Tooltip(
+                  message: title(v),
+                  waitDuration: const Duration(milliseconds: 600),
+                  child: label(
+                    title(v),
+                    bold: true,
+                    size: 14,
+                    max: 1,
+                    color: active ? blue : ink,
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 2),
           Row(

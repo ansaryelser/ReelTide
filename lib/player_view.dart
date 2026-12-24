@@ -76,6 +76,15 @@ class _PlayerViewState extends State<_PlayerView> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (overlay && canDock) {
+      overlay = false;
+      side = true;
+    }
+  }
+
+  @override
   void didUpdateWidget(covariant _PlayerView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (lastOpen != s.generation) {
@@ -164,6 +173,7 @@ class _PlayerViewState extends State<_PlayerView> {
 
   void fullscreen() => display(full ? 'normal' : 'fullscreen');
   void panelAt([int? section]) {
+    if (mini) return;
     setState(() {
       if (section != null) tabIndex = section;
       if (canDock) {
@@ -933,14 +943,15 @@ class _PlayerViewState extends State<_PlayerView> {
     );
   }
 
-  Widget videoArea() => LayoutBuilder(
+  Widget videoArea(bool transient) => LayoutBuilder(
     builder: (c, b) {
       final show =
-          visible || !player.state.playing || s.error.isNotEmpty || scrubbing;
+          !transient &&
+          (visible || !player.state.playing || s.error.isNotEmpty || scrubbing);
       return MouseRegion(
         onHover: (_) => reveal(),
         onEnter: (_) => reveal(),
-        cursor: show ? MouseCursor.defer : SystemMouseCursors.none,
+        cursor: show || transient ? MouseCursor.defer : SystemMouseCursors.none,
         child: ColoredBox(
           color: Colors.black,
           child: Stack(
@@ -968,7 +979,7 @@ class _PlayerViewState extends State<_PlayerView> {
                   textTracks.shown.isNotEmpty)
                 _BulletLayer(player, textTracks.shown, textTracks.prefs),
               gesture(b.maxWidth),
-              status(),
+              if (!transient) status(),
               if (message.isNotEmpty || preview != null)
                 IgnorePointer(
                   child: Center(
@@ -1352,7 +1363,7 @@ class _PlayerViewState extends State<_PlayerView> {
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        videoArea(),
+                        videoArea(transient),
                         if (transient) ...[
                           GestureDetector(
                             onTap: closeOverlay,

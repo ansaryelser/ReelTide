@@ -109,8 +109,12 @@ class _AuditPageState extends State<_AuditPage> {
     }
   }
 
+  final expanded = <AuditStep>{};
   void select(SiteAudit? s) {
-    setState(() => selected = s);
+    setState(() {
+      selected = s;
+      expanded.clear();
+    });
     if (scroll.hasClients) scroll.jumpTo(0);
   }
 
@@ -138,71 +142,141 @@ class _AuditPageState extends State<_AuditPage> {
     final result = site.result(step);
     final state = result.state;
     final ready = state != AuditState.pending && state != AuditState.running;
+    final open = expanded.contains(step);
+    final showTrace = ready && result.requests.isNotEmpty;
+    final showTime = ready && state != AuditState.skipped;
+    final message = result.message.isEmpty ? step.hint : result.message;
+    final fraction = site.totalMs > 0
+        ? (result.ms / site.totalMs).clamp(0.0, 1.0)
+        : 0.0;
+    final traceButton = TextButton(
+      onPressed: () {
+        setState(() {
+          if (!expanded.add(step)) expanded.remove(step);
+        });
+      },
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          label(
+            '请求与响应 · ${result.requests.length}',
+            color: open ? blue : grey,
+            size: 12,
+          ),
+          const SizedBox(width: 3),
+          Icon(
+            open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+            size: 17,
+            color: open ? blue : grey,
+          ),
+        ],
+      ),
+    );
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: panel(
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+        LayoutBuilder(
+          builder: (c, b) {
+            final inline = b.maxWidth > 585, meter = b.maxWidth > 725;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                dot(state),
-                const SizedBox(width: 10),
-                SizedBox(
-                  width: 80,
-                  child: label(step.label, size: 14, bold: true),
-                ),
-                Expanded(
-                  child: label(
-                    result.message.isEmpty ? step.hint : result.message,
-                    color: color(state),
-                    max: 2,
-                  ),
-                ),
-                if (ready && state != AuditState.skipped) ...[
-                  const SizedBox(width: 8),
-                  label('${result.ms} ms', color: grey, size: 12),
-                ],
-                IconButton(
-                  tooltip: '重试${step.label}',
-                  icon: const Icon(Icons.refresh_rounded, size: 18),
-                  onPressed: busy || (step == AuditStep.decode && !decode)
-                      ? null
-                      : () => check([site], only: step),
-                ),
-              ],
-            ),
-            if (ready && result.requests.isNotEmpty)
-              Theme(
-                data: Theme.of(
-                  context,
-                ).copyWith(dividerColor: Colors.transparent),
-                child: ExpansionTile(
-                  dense: true,
-                  visualDensity: VisualDensity.compact,
-                  tilePadding: const EdgeInsets.only(left: 28, right: 8),
-                  title: label(
-                    '请求与响应 · ${result.requests.length}',
-                    color: grey,
-                    size: 12,
-                  ),
+                Row(
                   children: [
-                    for (final trace in result.requests)
-                      Container(
-                        width: double.infinity,
-                        padding: const EdgeInsets.fromLTRB(28, 2, 12, 8),
+                    const SizedBox(width: 5),
+                    dot(state),
+                    const SizedBox(width: 10),
+                    SizedBox(
+                      width: 78,
+                      child: label(step.label, size: 14, bold: true),
+                    ),
+                    Expanded(
+                      child: Tooltip(
+                        message: message,
                         child: label(
-                          '${trace.method}   →   ${trace.status == null ? "未收到响应" : "HTTP ${trace.status}   ·   ${trace.type}   ·   响应头 ${trace.latency} ms   ·   已读 ${trace.bytes} B"}',
-                          size: 12,
-                          color: grey,
+                          message,
+                          max: 2,
+                          color: state == AuditState.ok ? ink : color(state),
                         ),
                       ),
+                    ),
+                    if (inline && showTrace) traceButton,
+                    if (showTime) ...[
+                      const SizedBox(width: 8),
+                      if (meter)
+                        SizedBox(
+                          width: 80,
+                          child: Tooltip(
+                            message:
+                                '占本站体检耗时 ${(fraction * 100).toStringAsFixed(1)}%',
+                            child: LinearProgressIndicator(
+                              value: fraction,
+                              minHeight: 5,
+                              borderRadius: BorderRadius.circular(4),
+                              color: state == AuditState.failed
+                                  ? color(state)
+                                  : blue,
+                              backgroundColor: subtle,
+                            ),
+                          ),
+                        ),
+                      SizedBox(
+                        width: 74,
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: label(
+                            '${result.ms} ms',
+                            color: grey,
+                            size: 12,
+                          ),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(width: 6),
+                    IconButton(
+                      tooltip: '重试${step.label}',
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      onPressed: busy || step == AuditStep.decode && !decode
+                          ? null
+                          : () => check([site], only: step),
+                    ),
                   ],
                 ),
-              ),
-          ],
+                if (!inline && showTrace)
+                  Align(alignment: Alignment.centerLeft, child: traceButton),
+                if (open && showTrace)
+                  Container(
+                    margin: const EdgeInsets.only(
+                      left: 5,
+                      right: 5,
+                      top: 4,
+                      bottom: 5,
+                    ),
+                    padding: const EdgeInsets.fromLTRB(12, 5, 12, 7),
+                    decoration: BoxDecoration(
+                      color: subtle,
+                      borderRadius: BorderRadius.circular(9),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (final trace in result.requests)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 5),
+                            child: label(
+                              '${trace.method}   →   ${trace.status == null ? "未收到响应" : "HTTP ${trace.status}   ·   ${trace.type}   ·   响应头 ${trace.latency} ms   ·   已读 ${trace.bytes} B"}',
+                              size: 12,
+                              color: ink,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            );
+          },
         ),
-        pad: 10,
+        pad: 9,
       ),
     );
   }
