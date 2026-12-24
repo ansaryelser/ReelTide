@@ -78,9 +78,6 @@ class _PlayerViewState extends State<_PlayerView> {
   @override
   void didUpdateWidget(covariant _PlayerView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (s.started && s.active && textTracks.loaded != s.generation) {
-      unawaited(textTracks.apply(s.generation));
-    }
     if (lastOpen != s.generation) {
       textTracks.changed();
       lastOpen = s.generation;
@@ -93,6 +90,9 @@ class _PlayerViewState extends State<_PlayerView> {
           reveal();
         }
       });
+    }
+    if (s.started && s.active && textTracks.loaded != s.generation) {
+      unawaited(textTracks.apply(s.generation));
     }
   }
 
@@ -198,7 +198,9 @@ class _PlayerViewState extends State<_PlayerView> {
   }
 
   Future<void> minimize() async {
-    await player.pause();
+    tap?.cancel();
+    if (holding) hold(false);
+    await s.pauseForUser();
     if (mounted) await window.invokeMethod<void>('minimize');
   }
 
@@ -207,14 +209,17 @@ class _PlayerViewState extends State<_PlayerView> {
       s.open(s.line, s.index, resume: s.resumeTarget);
       return;
     }
-    if (s.finished || player.state.completed) {
+    if (s.finished || s.ready && player.state.completed) {
       s.open(s.line, s.index, restart: true);
       return;
     }
-    if (!s.ready) return;
-    final wasPlaying = player.state.playing;
-    player.playOrPause();
-    hint(wasPlaying ? '已暂停' : '继续播放');
+    if (s.userPaused || s.ready && !player.state.playing) {
+      unawaited(s.resumeForUser());
+      hint('继续播放');
+    } else if (s.ready || s.opening) {
+      unawaited(s.pauseForUser());
+      hint('已暂停');
+    }
     reveal();
   }
 
@@ -874,7 +879,9 @@ class _PlayerViewState extends State<_PlayerView> {
         ),
       );
     }
-    if (!s.opening && !player.state.buffering) return const SizedBox.shrink();
+    if (!s.opening && (s.userPaused || !player.state.buffering)) {
+      return const SizedBox.shrink();
+    }
     return IgnorePointer(
       child: Center(
         child: Column(

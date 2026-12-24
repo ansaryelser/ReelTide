@@ -217,6 +217,15 @@ Future<void> main() async {
     await WidgetsBinding.instance.endOfFrame;
     state.switchLine(1);
     await until(
+      'paused line ready',
+      () =>
+          state.line == 1 &&
+          state.ready &&
+          !player.state.playing &&
+          state.userPaused,
+    );
+    await state.resumeForUser();
+    await until(
       'HLS resume',
       () =>
           state.line == 1 &&
@@ -273,7 +282,18 @@ Future<void> main() async {
       name: '坏源',
       episodes: [(name: '第02集', url: '$origin/404.mp4')],
     ));
-    await state.open(3, 0, resume: 3);
+    state.open(3, 0, resume: 3);
+    await state.pauseForUser();
+    await Future<void>.delayed(const Duration(milliseconds: 950));
+    if (state.line != 3 ||
+        player.state.playing ||
+        state.opening ||
+        state.started ||
+        !state.userPaused) {
+      fail('a pending request resumed after pause');
+    }
+    log('OK pausing during startup suppresses late open');
+    view.toggle();
     await until(
       'VOD same episode recovery',
       () =>
@@ -330,6 +350,15 @@ Future<void> main() async {
     final reference = player.state.position.inMilliseconds;
     state.switchLine(source.length - 1);
     await until(
+      'paused aligned stream',
+      () =>
+          state.line == source.length - 1 &&
+          state.ready &&
+          !player.state.playing &&
+          state.userPaused,
+    );
+    view.toggle();
+    await until(
       'offset stream',
       () => state.line == source.length - 1 && state.started,
     );
@@ -354,7 +383,13 @@ Future<void> main() async {
     if (state.variants.length != 2) {
       fail('no quality selection');
     }
+    await state.pauseForUser();
     state.chooseQuality('180p · 1100 kb/s');
+    await until(
+      'paused quality ready',
+      () => state.ready && !player.state.playing && state.userPaused,
+    );
+    view.toggle();
     await until(
       'select variant',
       () => state.started && state.url == '$origin/vod.m3u8',

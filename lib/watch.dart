@@ -105,7 +105,57 @@ class _Watch extends State<Watch> {
   J? parser;
   String url = '', error = '', status = '';
   int generation = 0;
-  bool renderReady = false;
+  bool renderReady = false, userPaused = false;
+  int get resumePosition => started ? lastPosition ~/ 1000 : resumeTarget;
+
+  // Pausing while a resolver or a scheduled retry is still pending must not
+  // start new audio in a minimized window. A later play reopens the same item.
+  Future<void> pauseForUser() async {
+    openingTimer?.cancel();
+    recoveryTimer?.cancel();
+    recoveryTimer = null;
+    cancelPreload();
+    final pending = !ready && opening;
+    if (pending) {
+      generation++;
+      resolveScope?.cancel();
+      recoveryFrame = null;
+      url = '';
+      selected = null;
+    }
+    setState(() {
+      userPaused = true;
+      opening = adjusting = false;
+    });
+    await player.pause();
+    if (mounted) save();
+  }
+
+  void _startDeadline(int id) {
+    openingTimer?.cancel();
+    openingTimer = Timer(Duration(seconds: live ? 8 : 20), () {
+      if (valid(id) && !started) failed(PlayFailure.timeout);
+    });
+  }
+
+  Future<void> resumeForUser() async {
+    if (!ready) {
+      if (!opening) await open(line, index, resume: resumeTarget);
+      return;
+    }
+    final id = generation;
+    setState(() {
+      userPaused = false;
+      opening = !started;
+    });
+    if (!started) _startDeadline(id);
+    try {
+      await player.play();
+    } catch (e) {
+      if (valid(id)) failed(playbackFailure(e));
+    }
+  }
+
   bool ready = false, started = false, opening = false;
   int lastWritten = -1;
   double speed = 1, effectiveSpeed = 1;
@@ -188,7 +238,8 @@ class _Watch extends State<Watch> {
     open(
       line,
       index,
-      resume: started ? lastPosition ~/ 1000 : resumeTarget,
+      resume: resumePosition,
+      preservePause: true,
       quality: value,
     );
   }
@@ -202,7 +253,8 @@ class _Watch extends State<Watch> {
   }
 
   PlaybackCues get cues => PlaybackCues.read(box.data);
-  bool get canRecover => !local && (live || box.data['recover'] != false);
+  bool get canRecover =>
+      !userPaused && !local && (live || box.data['recover'] != false);
   bool get active => mounted && ready && !finished && error.isEmpty;
   bool valid(int id) => mounted && generation == id;
   void routesAdded() {
@@ -242,7 +294,7 @@ class _Watch extends State<Watch> {
     );
     subscriptions.add(
       player.stream.completed.listen((done) {
-        if (!done || !active) return;
+        if (!done || !active || userPaused) return;
         if (started && live && tuner?.replay != null) {
           tune(tuner!.current);
           return;
@@ -275,6 +327,7 @@ class _Watch extends State<Watch> {
       player.stream.error.listen((err) {
         if (!mounted ||
             finished ||
+            userPaused ||
             err.isEmpty ||
             url.isEmpty ||
             error.isNotEmpty ||
@@ -294,7 +347,7 @@ class _Watch extends State<Watch> {
       }),
     );
     timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!active || !started) return;
+      if (!active || !started || userPaused) return;
       if (player.state.playing && progress.elapsed.inSeconds >= 12) {
         failed(PlayFailure.stalled);
         return;
@@ -313,6 +366,10 @@ class _Watch extends State<Watch> {
     if (!active ||
         position.inMilliseconds <= 0 ||
         position.inMilliseconds == lastPosition) {
+      return;
+    }
+    if (userPaused) {
+      if (started) lastPosition = position.inMilliseconds;
       return;
     }
     if (!started) {
@@ -527,8 +584,8 @@ class _Watch extends State<Watch> {
       return;
     }
     setState(() => pinned = true);
-    if (l == line && error.isEmpty) return;
-    open(l, i, resume: started ? lastPosition ~/ 1000 : resumeTarget);
+    if (l == line && error.isEmpty && (ready || recoveryTimer == null)) return;
+    open(l, i, resume: resumePosition, preservePause: true);
   }
 
   Future<void> open(
@@ -536,6 +593,7 @@ class _Watch extends State<Watch> {
     int i, {
     bool automatic = false,
     bool restart = false,
+    bool preservePause = false,
     int? resume,
     String? notice,
     ResolvedMedia? quality,
@@ -548,6 +606,9 @@ class _Watch extends State<Watch> {
       return;
     }
     save();
+    final hold =
+        preservePause &&
+        (userPaused || started && !finished && !player.state.playing);
     final align =
         !live &&
         box.data['align'] == true &&
@@ -582,6 +643,7 @@ class _Watch extends State<Watch> {
     final pickedParser = parser;
     setState(() {
       ready = started = finished = firstSeekDone = preloading = false;
+      userPaused = hold;
       opening = true;
       adjusting = false;
       alignmentMs = 0;
@@ -598,9 +660,7 @@ class _Watch extends State<Watch> {
     startup
       ..reset()
       ..start();
-    openingTimer = Timer(Duration(seconds: live ? 8 : 20), () {
-      if (valid(id) && !started) failed(PlayFailure.timeout);
-    });
+    _startDeadline(id);
     try {
       final frame = await reference;
       if (!valid(id)) return;
@@ -646,7 +706,7 @@ class _Watch extends State<Watch> {
           httpHeaders: media.headers,
           start: startAt > 0 ? Duration(seconds: startAt) : null,
         ),
-        play: frame == null,
+        play: frame == null && !hold,
       );
       if (!valid(id)) return;
       if (frame != null) {
@@ -658,11 +718,13 @@ class _Watch extends State<Watch> {
         if (!valid(id)) return;
         alignmentMs = delta;
         if (delta != 0) resumeTarget = (frame.milliseconds + delta) ~/ 1000;
-        await player.play();
+        if (!hold) await player.play();
         if (!valid(id)) return;
       }
+      if (hold) openingTimer?.cancel();
       setState(() {
         ready = true;
+        opening = !hold;
         adjusting = false;
       });
       if (!live && player.state.rate != speed) await player.setRate(speed);
@@ -706,7 +768,7 @@ class _Watch extends State<Watch> {
             ? ep.url
             : url,
       ], mode: ProcessStartMode.detached);
-      if (mounted) await player.pause();
+      if (mounted) await pauseForUser();
     } catch (e) {
       toast(e);
     }
@@ -734,7 +796,7 @@ class _Watch extends State<Watch> {
   void selectParser(int i) {
     nextMedia = null;
     parser = i < 0 ? null : parsers[i];
-    open(line, index, resume: started ? lastPosition ~/ 1000 : resumeTarget);
+    open(line, index, resume: resumePosition, preservePause: true);
   }
 
   @override

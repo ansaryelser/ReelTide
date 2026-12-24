@@ -80,7 +80,7 @@ class _CastControls extends State<_CastDialog> {
       if (!mounted || !host.mounted) return;
       host.redraw(() => host.casting = (device: device, url: url));
       note = '设备已接受播放指令。媒体格式、网络和访问权限仍可能影响播放。';
-      if (playback.valid(id)) await playback.player.pause();
+      if (playback.valid(id)) await playback.pauseForUser();
       if (time > 3 && !playback.live) {
         try {
           await device.seek(time, scope);
