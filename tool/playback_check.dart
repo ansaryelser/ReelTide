@@ -171,6 +171,63 @@ Future<void> main() async {
       'auto-next disabled',
       () => player.state.completed && state.index == 0,
     );
+    state.switchLine(-1);
+    source.add((
+      name: '缺集',
+      episodes: [(name: '第09集', url: '$origin/test.mp4')],
+    ));
+    source.add((
+      name: '坏源',
+      episodes: [(name: '第02集', url: '$origin/404.mp4')],
+    ));
+    await state.open(3, 0, resume: 3);
+    await until(
+      'VOD same episode recovery',
+      () =>
+          state.line < 2 &&
+          state.index == 1 &&
+          state.started &&
+          player.state.position.inSeconds >= 3,
+      seconds: 30,
+    );
+    state.switchLine(2);
+    if (state.line == 2) fail('switched to unrelated episode');
+    state.switchLine(state.line as int);
+    await state.open(3, 0);
+    await until(
+      'manual line stays pinned',
+      () => state.line == 3 && state.error != '',
+      seconds: 28,
+    );
+    state.switchLine(-1);
+    await until(
+      'automatic recovery restored',
+      () => state.line < 2 && state.index == 1 && state.started,
+      seconds: 30,
+    );
+    box.data.addAll({'auto': true, 'skip': true, 'intro': 2, 'outro': 2});
+    await state.open(0, 0, resume: 0);
+    await until(
+      'skip intro',
+      () => state.started && player.state.position.inSeconds >= 2,
+    );
+    await until('next address prepared', () => state.nextMedia != null);
+    await player.seek(const Duration(seconds: 8));
+    await until(
+      'skip closing credits',
+      () => state.index == 1 && state.started,
+    );
+    state.open(3, 0);
+    await Future<void>.delayed(const Duration(milliseconds: 180));
+    await state.open(0, 0, restart: true);
+    await until(
+      'pending retry ignored',
+      () =>
+          state.line == 0 &&
+          state.index == 0 &&
+          state.started &&
+          player.state.position.inSeconds >= 2,
+    );
     final liveKey = GlobalKey<State<Watch>>();
     runApp(
       MaterialApp(

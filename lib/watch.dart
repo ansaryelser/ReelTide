@@ -3,15 +3,21 @@ part of 'main.dart';
 class Watch extends StatefulWidget {
   final J? video;
   final List<Line> lines;
+  final List<J>? origins;
+  final ValueNotifier<int>? updates;
   final int line, index;
   final String? channel;
+  final bool pinned;
   const Watch({
     super.key,
     this.video,
     required this.lines,
+    this.origins,
+    this.updates,
     this.line = 0,
     this.index = 0,
     this.channel,
+    this.pinned = false,
   });
   @override
   State<Watch> createState() => _Watch();
@@ -21,23 +27,73 @@ class _Watch extends State<Watch> {
   late final player = Player();
   late final controller = VideoController(player);
   late int line = widget.line, index = widget.index;
-  Line get current => widget.lines[line];
+  late bool pinned = widget.pinned;
+  List<Line> get routes => widget.lines;
+  Line get current => routes[line];
   Episode get ep => current.episodes[index];
   bool get live => widget.video == null;
+  J? origin(int l) => widget.origins?[l] ?? widget.video;
+  String get work => live ? 'live:${widget.channel}' : workKey(widget.video!);
+  String routeId(int l) =>
+      live ? jsonEncode([work, l]) : routeKey(origin(l), routes[l]);
+  String routeLabel(int l) {
+    final station = origin(l)?['site']?['name'];
+    return station != null && widget.origins != null
+        ? '$station · ${routes[l].name}'
+        : routes[l].name;
+  }
+
+  RoutePlan get plan => RoutePlan(
+    routes,
+    List.generate(routes.length, routeId),
+    work,
+    routeMemory,
+  );
+  PlayTarget? adjacent(int delta) =>
+      plan.adjacent(line, index, delta, pinned: pinned);
   final parsers = [for (final s in box.active) ...maps(s['parses'])];
   J? parser;
-  String url = '', error = '';
+  String url = '', error = '', status = '';
   int generation = 0;
   bool ready = false, started = false, opening = false;
   int lastWritten = -1;
   double speed = 1;
-  Timer? timer, openingTimer;
+  Timer? timer, openingTimer, recoveryTimer;
   late final AppLifecycleListener lifecycle;
   final subscriptions = <StreamSubscription>[];
-  final tried = <int>{};
+  final retries = RetryBudget();
+  final startup = Stopwatch(), progress = Stopwatch();
+  int lastPosition = 0, resumeTarget = 0, lastSavedSecond = -1;
+  bool firstSeekDone = false,
+      preloading = false,
+      finished = false,
+      fromStart = false;
+  NextMedia? nextMedia;
+  RequestScope? preloadScope, resolveScope;
+  int preloadAfter = 0, preloadAttempts = 0;
+  void cancelPreload() {
+    preloadScope?.cancel();
+    preloadScope = null;
+    preloading = false;
+  }
+
+  PlaybackCues get cues => PlaybackCues.read(box.data);
+  bool get canRecover => live || box.data['recover'] != false;
+  bool get active => mounted && ready && !finished && error.isEmpty;
+  bool valid(int id) => mounted && generation == id;
+  void routesAdded() {
+    if (!mounted) return;
+    setState(() {});
+    if (!pinned && canRecover && error.isNotEmpty) {
+      final next = alternate();
+      if (next != null) recover(next);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    widget.updates?.addListener(routesAdded);
     lifecycle = AppLifecycleListener(
       onExitRequested: () async {
         save();
@@ -47,59 +103,188 @@ class _Watch extends State<Watch> {
     );
     subscriptions.add(
       player.stream.completed.listen((done) {
-        if (!mounted || !done || !ready || live || !started) return;
-        save(completed: true);
-        if (index + 1 < current.episodes.length && box.data['auto'] != false) {
-          open(line, index + 1);
+        if (!done || !active) return;
+        final remaining = player.state.duration.inMilliseconds - lastPosition;
+        if (!started || live || remaining > 3000) {
+          failed(PlayFailure.stalled);
+          return;
         }
+        complete();
       }),
     );
+    subscriptions.add(player.stream.position.listen(onPosition));
     subscriptions.add(
-      player.stream.position.listen((position) {
-        if (!mounted || !ready || position.inMilliseconds <= 0) return;
-        if (!started) {
-          openingTimer?.cancel();
-          setState(() {
-            started = true;
-            opening = false;
-            error = '';
-          });
+      player.stream.buffering.listen((waiting) {
+        if (waiting && preloading) {
+          cancelPreload();
+          preloadAfter = lastPosition + 600;
         }
       }),
     );
     subscriptions.add(
       player.stream.playing.listen((playing) {
-        if (mounted && !playing && started && ready) save();
+        if (!active) return;
+        if (!playing && started) save();
+        progress.reset();
       }),
     );
     subscriptions.add(
       player.stream.error.listen((err) {
-        if (!mounted || err.isEmpty || url.isEmpty) return;
+        if (!mounted ||
+            finished ||
+            err.isEmpty ||
+            url.isEmpty ||
+            error.isNotEmpty ||
+            recoveryTimer != null) {
+          return;
+        }
+        // Some decoders report a recoverable warning during normal playback.
+        // Let fresh media time cancel this pending error.
         if (started && player.state.playing) return;
-        setState(() => error = err);
+        final id = generation;
+        recoveryTimer = Timer(const Duration(milliseconds: 850), () {
+          recoveryTimer = null;
+          if (valid(id) && !finished && (!started || !player.state.playing)) {
+            failed(playbackFailure(err));
+          }
+        });
       }),
     );
-    timer = Timer.periodic(const Duration(seconds: 5), (_) => save());
+    timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!active || !started) return;
+      if (player.state.playing && progress.elapsed.inSeconds >= 12) {
+        failed(PlayFailure.stalled);
+        return;
+      }
+      if (!player.state.playing) progress.reset();
+      if (!live && lastPosition ~/ 5000 != lastSavedSecond) {
+        lastSavedSecond = lastPosition ~/ 5000;
+        save();
+      }
+    });
     open(line, index);
   }
 
+  void onPosition(Duration position) {
+    if (!active ||
+        position.inMilliseconds <= 0 ||
+        position.inMilliseconds == lastPosition) {
+      return;
+    }
+    if (!started) {
+      final state = player.state;
+      if ((state.width ?? 0) <= 0 ||
+          (state.height ?? 0) <= 0 ||
+          !state.playing ||
+          state.buffering) {
+        return;
+      }
+      openingTimer?.cancel();
+      recoveryTimer?.cancel();
+      recoveryTimer = null;
+      startup.stop();
+      routeMemory.success(
+        work,
+        routeId(line),
+        startup.elapsedMilliseconds,
+        remember: !pinned,
+      );
+      setState(() {
+        started = true;
+        opening = false;
+        error = status = '';
+      });
+    }
+    lastPosition = position.inMilliseconds;
+    progress
+      ..reset()
+      ..start();
+    if (live) return;
+    final seconds = position.inSeconds,
+        duration = player.state.duration.inSeconds;
+    if (duration > 0 && !firstSeekDone) {
+      firstSeekDone = true;
+      final start = cues.start(resumeTarget, duration);
+      if (!fromStart && start > seconds + 1 && start > resumeTarget) {
+        unawaited(player.seek(Duration(seconds: start)));
+        return;
+      }
+    }
+    if (cues.atEnd(seconds, duration) &&
+        box.data['auto'] != false &&
+        adjacent(1) != null) {
+      complete();
+      return;
+    }
+    if (box.data['preload'] != false &&
+        box.data['auto'] != false &&
+        !preloading &&
+        nextMedia == null &&
+        lastPosition >= preloadAfter &&
+        preloadAttempts < 3 &&
+        !player.state.buffering &&
+        cues.canPreload(seconds, duration)) {
+      unawaited(prepareNext());
+    }
+  }
+
+  void complete() {
+    if (finished || live) return;
+    finished = true;
+    save(completed: true);
+    final next = adjacent(1);
+    if (next != null && box.data['auto'] != false) {
+      open(next.line, next.index);
+    }
+  }
+
+  Future<void> prepareNext() async {
+    final next = adjacent(1);
+    if (next == null) {
+      preloadAfter = lastPosition + 2000;
+      return;
+    }
+    preloading = true;
+    final op = preloadScope = RequestScope();
+    final id = generation;
+    final entry = routes[next.line].episodes[next.index];
+    try {
+      final media = await box.media(
+        entry,
+        parser,
+        origin(next.line),
+        routes[next.line].name,
+        scope: op,
+      );
+      if (!op.cancelled && valid(id) && active && !player.state.buffering) {
+        nextMedia = NextMedia(next, entry.url, media);
+      }
+    } catch (_) {
+      if (valid(id) && !op.cancelled) preloadAttempts++;
+    } finally {
+      if (valid(id) && preloadScope == op) {
+        cancelPreload();
+        preloadAfter = lastPosition + 1200;
+      }
+    }
+  }
+
   void save({bool completed = false}) {
-    if (live || !ready || !started) return;
-    final currentState = player.state;
-    final dur = currentState.duration.inSeconds;
-    final pos = (completed || currentState.completed) && dur > 0
-        ? dur
-        : currentState.position.inSeconds;
-    if (pos <= 0 || pos == lastWritten) return;
+    if (live || !ready || !started || (!completed && finished)) return;
+    final state = player.state;
+    final duration = state.duration.inSeconds;
+    final pos = completed && duration > 0 ? duration : state.position.inSeconds;
+    if (pos <= 0 || pos == lastWritten && !completed) return;
     try {
       box.record('history', {
         ...widget.video!,
         'episode': ep.name,
         'line': current.name,
+        'routeKey': routeId(line),
         'position': pos,
-        'duration': dur,
+        'duration': duration,
         'watchedAt': DateTime.now().toIso8601String(),
-        'ratio': dur > 0 ? (pos / dur).clamp(0.0, 1.0) : 0.0,
+        'ratio': duration > 0 ? (pos / duration).clamp(0.0, 1.0) : 0.0,
       });
       lastWritten = pos;
     } on FileSystemException catch (e) {
@@ -107,12 +292,82 @@ class _Watch extends State<Watch> {
     }
   }
 
+  PlayTarget? alternate() => plan.find(
+    ep.name,
+    prefer: line,
+    excluded: retries.tried,
+    pinned: pinned,
+    live: live,
+  );
+  void recover(PlayTarget t) {
+    open(
+      t.line,
+      t.index,
+      automatic: true,
+      resume: resumeTarget,
+      notice: t.line == line ? '正在重连当前线路' : '正在切换至 ${routeLabel(t.line)}',
+    );
+  }
+
+  void failed(PlayFailure reason) {
+    if (!mounted || finished || error.isNotEmpty) return;
+    openingTimer?.cancel();
+    recoveryTimer?.cancel();
+    recoveryTimer = null;
+    if (started && lastPosition > 0) {
+      resumeTarget = lastPosition ~/ 1000;
+      save();
+    }
+    final failedKey = routeId(line);
+    routeMemory.failure(
+      work,
+      failedKey,
+      stalled: reason == PlayFailure.stalled,
+    );
+    final token = ++generation;
+    resolveScope?.cancel();
+    cancelPreload();
+    final reconnect =
+        canRecover && !live && retries.allowReconnect(line, reason);
+    final next = reconnect
+        ? (line: line, index: index)
+        : canRecover
+        ? alternate()
+        : null;
+    setState(() {
+      ready = started = false;
+      opening = next != null;
+      url = '';
+      status = reconnect ? '连接中断，正在重试…' : '正在寻找同一集的备用线路…';
+      if (next == null) {
+        error = failureHint(reason) + (pinned ? ' · 已锁定线路' : '');
+      }
+    });
+    if (next != null) {
+      recoveryTimer = Timer(Duration(milliseconds: reconnect ? 550 : 120), () {
+        recoveryTimer = null;
+        if (valid(token)) recover(next);
+      });
+    } else {
+      unawaited(player.stop());
+    }
+  }
+
   void switchLine(int l) {
-    if (l == line) return;
-    final i = live
-        ? 0
-        : matchEpisode(widget.lines[l].episodes, ep.name, fallback: index);
-    open(l, i);
+    if (l < 0) {
+      retries.reset();
+      setState(() => pinned = false);
+      if (error.isNotEmpty) open(line, index, resume: resumeTarget);
+      return;
+    }
+    final i = live ? 0 : exactEpisode(routes[l].episodes, ep.name);
+    if (i == null) {
+      toast('该线路未找到对应的「${ep.name}」，请手动选集');
+      return;
+    }
+    setState(() => pinned = true);
+    if (l == line && error.isEmpty) return;
+    open(l, i, resume: started ? lastPosition ~/ 1000 : resumeTarget);
   }
 
   Future<void> open(
@@ -120,65 +375,97 @@ class _Watch extends State<Watch> {
     int i, {
     bool automatic = false,
     bool restart = false,
+    int? resume,
+    String? notice,
   }) async {
+    if (!mounted ||
+        l < 0 ||
+        l >= routes.length ||
+        i < 0 ||
+        i >= routes[l].episodes.length) {
+      return;
+    }
     save();
     final id = ++generation;
+    resolveScope?.cancel();
+    final op = resolveScope = RequestScope();
+    cancelPreload();
+    preloadAttempts = preloadAfter = 0;
     openingTimer?.cancel();
-    if (!automatic) tried.clear();
-    tried.add(l);
+    recoveryTimer?.cancel();
+    recoveryTimer = null;
+    if (!automatic) retries.reset();
+    retries.tried.add(l);
+    final cached = nextMedia;
+    nextMedia = null;
+    final item = routes[l].episodes[i];
+    final prev = live ? null : box.find('history', widget.video!);
+    resumeTarget = restart || live ? 0 : resume ?? resumeSeconds(prev, item);
+    final startAt = resumeTarget;
+    final pickedParser = parser;
     setState(() {
-      ready = started = false;
+      ready = started = finished = firstSeekDone = preloading = false;
       opening = true;
+      fromStart = restart;
       error = url = '';
       line = l;
       index = i;
-      lastWritten = -1;
+      lastWritten = lastSavedSecond = -1;
+      lastPosition = 0;
+      status = notice ?? '正在加载 ${routeLabel(l)}…';
     });
-    bool active() => mounted && generation == id;
+    startup
+      ..reset()
+      ..start();
+    openingTimer = Timer(Duration(seconds: live ? 8 : 20), () {
+      if (valid(id) && !started) failed(PlayFailure.timeout);
+    });
     try {
       await player.stop();
-      if (!active()) return;
-      final u = live ? ep.url : await box.resolve(ep.url, parser);
-      if (!active()) return;
-      url = u;
-      final prev = live ? null : box.find('history', widget.video!);
-      final resume = restart ? 0 : resumeSeconds(prev, ep);
-      openingTimer = Timer(Duration(seconds: live ? 8 : 20), () {
-        if (!active() || started) return;
-        if (live) {
-          final alt = widget.lines.indexed
-              .where((p) => !tried.contains(p.$1))
-              .firstOrNull;
-          if (alt != null) {
-            toast('当前线路未响应，切换至 ${alt.$2.name}');
-            open(alt.$1, 0, automatic: true);
-            return;
-          }
-        }
-        setState(() {
-          opening = false;
-          if (error.isEmpty) error = '等待播放超时，请重试或切换线路';
-        });
-      });
+      if (!valid(id)) return;
+      final media = live
+          ? (url: item.url, headers: box.headers(item.url))
+          : !automatic &&
+                cached != null &&
+                cached.matches((line: l, index: i), item.url, DateTime.now())
+          ? cached.media
+          : await box.media(
+              item,
+              pickedParser,
+              origin(l),
+              routes[l].name,
+              scope: op,
+            );
+      if (!valid(id)) return;
+      url = media.url;
       await player.open(
         Media(
-          u,
-          httpHeaders: box.headers(u),
-          start: resume > 0 ? Duration(seconds: resume) : null,
+          url,
+          httpHeaders: media.headers,
+          start: startAt > 0 ? Duration(seconds: startAt) : null,
         ),
       );
-      if (!active()) return;
+      if (!valid(id)) return;
       setState(() => ready = true);
       if (!live && speed != 1) await player.setRate(speed);
     } catch (e) {
-      if (active()) {
-        openingTimer?.cancel();
-        setState(() {
-          opening = false;
-          error = friendly(e);
-        });
-      }
+      if (valid(id)) failed(playbackFailure(e));
     }
+  }
+
+  void navigate(int delta) {
+    if (live) return;
+    final target = adjacent(delta);
+    if (target != null) open(target.line, target.index);
+  }
+
+  String routeInfo(int i) {
+    final stats = routeMemory.stats(routeId(i));
+    return [
+      routeLabel(i),
+      if (stats?.latency != null) '${stats!.latency} ms',
+      if ((stats?.failures ?? 0) > 0) '失败 ${stats!.failures} 次',
+    ].join(' · ');
   }
 
   Future<void> external() async {
@@ -204,6 +491,10 @@ class _Watch extends State<Watch> {
   void dispose() {
     save();
     generation++;
+    resolveScope?.cancel();
+    cancelPreload();
+    recoveryTimer?.cancel();
+    widget.updates?.removeListener(routesAdded);
     timer?.cancel();
     openingTimer?.cancel();
     lifecycle.dispose();
@@ -248,18 +539,22 @@ class _Watch extends State<Watch> {
   Widget controls() => flow([
     PopupMenuButton<int>(
       tooltip: '切换线路',
-      initialValue: line,
+      initialValue: pinned ? line : -1,
       onSelected: switchLine,
       itemBuilder: (_) => [
-        for (final (i, l) in widget.lines.indexed)
-          PopupMenuItem(value: i, child: label(l.name, max: 1)),
+        const PopupMenuItem(value: -1, child: Text('自动选线')),
+        for (int i = 0; i < routes.length; i++)
+          PopupMenuItem(value: i, child: label(routeInfo(i), max: 2)),
       ],
-      child: option(current.name, icon: Icons.alt_route_rounded),
+      child: option(
+        routeLabel(line),
+        icon: pinned ? Icons.lock_outline : Icons.alt_route_rounded,
+      ),
     ),
     if (!live) ...[
       IconButton(
         tooltip: '上一集',
-        onPressed: index > 0 ? () => open(line, index - 1) : null,
+        onPressed: adjacent(-1) != null ? () => navigate(-1) : null,
         icon: const Icon(Icons.skip_previous_rounded),
       ),
       Tooltip(
@@ -275,9 +570,7 @@ class _Watch extends State<Watch> {
       ),
       IconButton(
         tooltip: '下一集',
-        onPressed: index + 1 < current.episodes.length
-            ? () => open(line, index + 1)
-            : null,
+        onPressed: adjacent(1) != null ? () => navigate(1) : null,
         icon: const Icon(Icons.skip_next_rounded),
       ),
       PopupMenuButton<double>(
@@ -302,6 +595,7 @@ class _Watch extends State<Watch> {
         PopupMenuButton<int>(
           tooltip: '选择解析接口',
           onSelected: (i) {
+            nextMedia = null;
             parser = i < 0 ? null : parsers[i];
             open(line, index);
           },
@@ -319,10 +613,10 @@ class _Watch extends State<Watch> {
   Widget build(BuildContext context) => CallbackShortcuts(
     bindings: {
       const SingleActivator(LogicalKeyboardKey.pageDown): () {
-        if (!live && index + 1 < current.episodes.length) open(line, index + 1);
+        navigate(1);
       },
       const SingleActivator(LogicalKeyboardKey.pageUp): () {
-        if (!live && index > 0) open(line, index - 1);
+        navigate(-1);
       },
       const SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true): () =>
           Navigator.maybePop(context),
@@ -380,11 +674,7 @@ class _Watch extends State<Watch> {
                     child: Center(
                       child: Padding(
                         padding: const EdgeInsets.only(top: 104),
-                        child: label(
-                          '正在加载 ${current.name}…',
-                          color: Colors.white70,
-                          max: 1,
-                        ),
+                        child: label(status, color: Colors.white70, max: 1),
                       ),
                     ),
                   ),
@@ -398,14 +688,10 @@ class _Watch extends State<Watch> {
                 children: [
                   Expanded(child: label(error, color: Colors.red, max: 2)),
                   gap,
-                  btn('重试', () => open(line, index)),
+                  btn('重试', () => open(line, index, resume: resumeTarget)),
                   if (widget.lines.length > 1) ...[
                     gap,
-                    btn(
-                      '换一条线路',
-                      () => switchLine((line + 1) % widget.lines.length),
-                      primary: true,
-                    ),
+                    btn('恢复自动选线', () => switchLine(-1), primary: true),
                   ],
                 ],
               ),

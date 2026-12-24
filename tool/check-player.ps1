@@ -13,7 +13,7 @@ try {
     & $Flutter build windows --debug --target tool/playback_check.dart
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
     $process = Start-Process -FilePath '.\build\windows\x64\runner\Debug\ReelTide.exe' -WindowStyle Hidden -PassThru
-    if (!$process.WaitForExit(90000)) {
+    if (!$process.WaitForExit(180000)) {
         $process.Kill()
         throw 'Native playback test timed out'
     }

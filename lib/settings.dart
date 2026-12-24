@@ -14,6 +14,8 @@ class _Settings extends State<Settings> {
       'parallel': '6',
       'timeout': '15',
       'ua': defaultAgent,
+      'intro': '0',
+      'outro': '0',
       'external': '',
       'endpoint': '',
       'model': '',
@@ -146,21 +148,22 @@ class _Settings extends State<Settings> {
       suffixIcon: suffix,
     ),
   );
-  Widget toggle(String k, String title) => SwitchListTile(
-    contentPadding: EdgeInsets.zero,
-    title: label(title, size: 14),
-    value: box.data[k] != false,
-    onChanged: (v) {
-      final old = box.data[k];
-      box.data[k] = v;
-      if (!saveChanges()) {
-        box.data[k] = old;
-        return;
-      }
-      setState(() {});
-      widget.refresh();
-    },
-  );
+  Widget toggle(String k, String title, {bool initial = true}) =>
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: label(title, size: 14),
+        value: box.data[k] is bool ? box.data[k] : initial,
+        onChanged: (v) {
+          final old = box.data[k];
+          box.data[k] = v;
+          if (!saveChanges()) {
+            box.data[k] = old;
+            return;
+          }
+          setState(() {});
+          widget.refresh();
+        },
+      );
   void save() {
     final n = int.tryParse(fields['parallel']!.text.trim()),
         t = int.tryParse(fields['timeout']!.text.trim());
@@ -168,6 +171,14 @@ class _Settings extends State<Settings> {
       setState(() => section = 1);
       toast('并发数须为 1–32，超时须为 1–120 秒');
       return;
+    }
+    for (final k in ['intro', 'outro']) {
+      final value = int.tryParse(fields[k]!.text.trim());
+      if (value == null || value < 0 || value > 600) {
+        setState(() => section = 1);
+        toast('片头和片尾应为 0–600 秒');
+        return;
+      }
     }
     final endpoint = fields['endpoint']!.text.trim();
     if (endpoint.isNotEmpty &&
@@ -380,6 +391,18 @@ class _Settings extends State<Settings> {
             ],
           ),
           toggle('auto', '播放完成后自动进入下一集'),
+          toggle('recover', '点播中断时重连并自动查找同一集'),
+          toggle('preload', '连播时提前解析下一集地址'),
+          toggle('skip', '跳过片头和片尾（片尾仅在可连播时生效）', initial: false),
+          gap,
+          Row(
+            children: [
+              Expanded(child: field('intro', '片头秒数', help: '0–600 秒')),
+              gap,
+              Expanded(child: field('outro', '片尾秒数', help: '0–600 秒')),
+            ],
+          ),
+          gap,
           label('留空时会在常见安装目录中查找 VLC、PotPlayer 或 mpv。', color: grey),
         ],
       ),

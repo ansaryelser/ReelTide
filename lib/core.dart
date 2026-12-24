@@ -6,6 +6,9 @@ import 'package:flutter/services.dart';
 import 'package:html/parser.dart' as html;
 import 'package:xml/xml.dart';
 
+part 'playback.dart';
+part 'requests.dart';
+
 typedef J = Map<String, dynamic>;
 String str(dynamic v) => v?.toString().trim() ?? '';
 List<J> maps(dynamic v) => v is List ? v.whereType<J>().toList() : [];
@@ -57,8 +60,9 @@ bool sameVideo(J a, J b) =>
     str(a['vod_id']) == str(b['vod_id']);
 String uid(J v) => jsonEncode([v['site']['uid'], str(v['vod_id'])]);
 String title(J v) => str(v['vod_name']);
+final _titleSeparators = RegExp(r'[\s·：:，,！!_-]');
 String normalized(J v) =>
-    title(v).toLowerCase().replaceAll(RegExp(r'[\s·：:，,！!_-]'), '');
+    title(v).toLowerCase().replaceAll(_titleSeparators, '');
 const bundled = 'asset:public';
 const defaultAgent =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36';
@@ -81,6 +85,9 @@ J libraryEntry(J v) {
       'ratio',
       'duration',
       'watchedAt',
+      'vod_season',
+      'vod_douban_id',
+      'routeKey',
     ])
       if (v[k] != null) k: v[k],
   };
@@ -88,7 +95,16 @@ J libraryEntry(J v) {
     result['alternates'] = [
       for (final alt in maps(v['alternates']))
         {
-          for (final k in ['site', 'vod_id', 'vod_name', 'vod_pic', 'vod_year'])
+          for (final k in [
+            'site',
+            'vod_id',
+            'vod_name',
+            'vod_pic',
+            'vod_year',
+            'vod_season',
+            'vod_douban_id',
+            'type_name',
+          ])
             if (alt[k] != null) k: alt[k],
         },
     ];
@@ -144,10 +160,12 @@ class Box {
 
   final _cache = <String, ({DateTime expires, J value, int size})>{};
   final _loading = <String, Future<J>>{};
+  final _scoped = <Future<J>>{};
   int _size = 0, _epoch = 0;
   int get cachedCount => _cache.length;
   void invalidate() {
     _epoch++;
+    routeMemory.clear();
     _cache.clear();
     _loading.clear();
     _size = 0;
@@ -225,8 +243,18 @@ class Box {
   }
 
   void record(String key, J item, {bool remove = false}) {
-    final arr = maps(data[key])..removeWhere((e) => sameVideo(e, item));
-    if (!remove) arr.insert(0, libraryEntry(item));
+    final arr = maps(data[key])
+      ..removeWhere(
+        (e) => sameVideo(e, item) || (key == 'history' && sameWork(e, item)),
+      );
+    if (!remove) {
+      final entry = libraryEntry(item);
+      if (key == 'history' && entry['alternates'] == null) {
+        final known = find(key, item)?['alternates'];
+        if (maps(known).length > 1) entry['alternates'] = known;
+      }
+      arr.insert(0, entry);
+    }
     final old = data[key];
     data[key] = key == 'history' ? arr.take(300).toList() : arr;
     try {
@@ -237,8 +265,11 @@ class Box {
     }
   }
 
-  J? find(String key, J item) =>
-      maps(data[key]).where((a) => sameVideo(a, item)).firstOrNull;
+  J? find(String key, J item) => maps(data[key])
+      .where(
+        (a) => sameVideo(a, item) || (key == 'history' && sameWork(a, item)),
+      )
+      .firstOrNull;
   Future<void> sync(String path, {String? old, String? alias}) async {
     final txt = path == bundled
         ? await rootBundle.loadString('assets/public-sources.json')
@@ -297,17 +328,23 @@ class Box {
     bool probe = false,
     J? post,
     String? token,
+    RequestScope? scope,
+    Map<String, String>? extra,
   }) async {
-    final client = HttpClient();
+    final client = scope?.client() ?? HttpClient();
     Future<String> run() async {
+      scope?.check();
       final req = await client.openUrl(
         post == null ? 'GET' : 'POST',
         Uri.parse(url),
       );
       headers(url).forEach(req.headers.set);
+      extra?.forEach(req.headers.set);
       if (post != null) {
         req.headers.contentType = ContentType.json;
-        req.headers.set('Authorization', 'Bearer $token');
+        if (token != null && token.isNotEmpty) {
+          req.headers.set('Authorization', 'Bearer $token');
+        }
         req.add(utf8.encode(jsonEncode(post)));
       }
       final res = await req.close();
@@ -348,6 +385,7 @@ class Box {
       try {
         return await run();
       } on IOException catch (e) {
+        scope?.check();
         final temporary =
             e is SocketException ||
             e is HandshakeException &&
@@ -366,8 +404,15 @@ class Box {
       return await read().timeout(
         Duration(seconds: probe ? 6 : number(data['timeout'], 15)),
       );
+    } catch (_) {
+      scope?.check();
+      rethrow;
     } finally {
-      client.close(force: true);
+      if (scope != null) {
+        scope.release(client);
+      } else {
+        client.close(force: true);
+      }
     }
   }
 
@@ -378,8 +423,10 @@ class Box {
     String ids = '',
     int pg = 1,
     bool categories = false,
+    RequestScope? scope,
     bool force = false,
   }) async {
+    scope?.check();
     final rules = site['rules'];
     final template = rules is J && str(rules['search']).isNotEmpty
         ? str(rules['search'])
@@ -406,11 +453,17 @@ class Box {
       }
     }
     final pending = _loading[key];
-    if (pending != null && !force) return pending;
+    if (pending != null &&
+        !force &&
+        scope == null &&
+        !_scoped.contains(pending)) {
+      return pending;
+    }
     final epoch = _epoch;
     late final Future<J> future;
     Future<J> run() async {
-      final raw = await get(url);
+      final raw = await get(url, scope: scope);
+      scope?.check();
       final obj = rules is J
           ? parseHtml(raw, url, rules, ids.isNotEmpty)
           : parseCms(raw);
@@ -450,11 +503,51 @@ class Box {
 
     future = run();
     _loading[key] = future;
+    if (scope != null) _scoped.add(future);
     try {
       return await future;
     } finally {
+      _scoped.remove(future);
       if (identical(_loading[key], future)) _loading.remove(key);
     }
+  }
+
+  Future<J> details(J item, {bool force = false, RequestScope? scope}) async {
+    final site = enabled
+        .where((s) => s['uid'] == item['site']['uid'])
+        .firstOrNull;
+    if (site == null && item['site']['source'] != null) {
+      throw Exception('此站点已停用或移除');
+    }
+    final result = await fetch(
+      site ?? item['site'],
+      ids: str(item['vod_id']),
+      scope: scope,
+      force: force,
+    );
+    final full = maps(
+      result['list'],
+    ).where((e) => str(e['vod_id']) == str(item['vod_id'])).firstOrNull;
+    if (full == null) throw Exception('站点未返回该影片的详情');
+    return {
+      ...item,
+      ...full,
+      if (str(full['vod_pic']).isEmpty) 'vod_pic': item['vod_pic'],
+      if (str(full['vod_year']).isEmpty) 'vod_year': item['vod_year'],
+      if (item.containsKey('alternates')) 'alternates': item['alternates'],
+    };
+  }
+
+  Future<ResolvedMedia> media(
+    Episode episode,
+    J? parser,
+    J? video,
+    String flag, {
+    RequestScope? scope,
+  }) async {
+    scope?.check();
+    final url = await resolve(episode.url, parser, scope: scope);
+    return (url: url, headers: headers(url));
   }
 
   Future<Channels> channels(J source) async {
@@ -482,7 +575,7 @@ class Box {
     return result;
   }
 
-  Future<String> resolve(String url, J? parser) async {
+  Future<String> resolve(String url, J? parser, {RequestScope? scope}) async {
     if (!web(url)) throw Exception('仅支持 HTTP(S) 地址');
     if (parser != null) {
       final base = str(parser['url']);
@@ -490,6 +583,7 @@ class Box {
       final res = jsonDecode(
         await get(
           base.contains('{url}') ? base.replaceAll('{url}', enc) : base + enc,
+          scope: scope,
         ),
       );
       final value = res is J
@@ -507,7 +601,7 @@ class Box {
       return url;
     }
     if (RegExp(r'\.html?([?#]|$)|/play/', caseSensitive: false).hasMatch(url)) {
-      final page = (await get(url)).replaceAll(r'\/', '/');
+      final page = (await get(url, scope: scope)).replaceAll(r'\/', '/');
       final match = RegExp(
         r'''https?://[^'"\s<>]+?\.(?:m3u8|mp4|flv)(?:\?[^'"\s<>]*)?''',
         caseSensitive: false,
@@ -882,19 +976,13 @@ List<J> mergeVideos(Iterable<J> items, {bool merge = true}) {
   for (final v in items) {
     final id = uid(v);
     if (!ids.add(id)) continue;
-    final key = merge ? normalized(v) : id;
+    final key = merge && normalized(v).isNotEmpty ? normalized(v) : id;
     final candidates = groups[key] ??= [];
-    final year = str(v['vod_year']);
     final group = candidates
         .where(
           (g) => !g.any((x) {
-            final other = str(x['vod_year']);
             return x['site']['uid'] == v['site']['uid'] ||
-                year.isNotEmpty &&
-                    other.isNotEmpty &&
-                    year != '0' &&
-                    other != '0' &&
-                    year != other;
+                !compatibleWork(x, v);
           }),
         )
         .firstOrNull;
@@ -914,13 +1002,7 @@ List<J> mergeVideos(Iterable<J> items, {bool merge = true}) {
 final hideClips = RegExp('解说|速看|预告|一口气看完|看电影|影视剪辑');
 bool extraClip(J v) => hideClips.hasMatch('${title(v)} ${str(v['type_name'])}');
 
-String episodeNumber(String name) {
-  final m = RegExp(
-    r'^(?:第|EP)?\s*0*(\d+)\s*(?:集|话|期)?$',
-    caseSensitive: false,
-  ).firstMatch(name.trim());
-  return m == null ? name.trim() : m[1]!;
-}
+String episodeNumber(String name) => episodeKey(name);
 
 int matchEpisode(List<Episode> episodes, String name, {int fallback = 0}) {
   final exact = episodes.indexWhere((e) => e.name == name);

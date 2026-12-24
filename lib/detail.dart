@@ -15,6 +15,14 @@ class _Detail extends State<Detail> {
   static const chunkSize = 60;
   final filterField = TextEditingController();
   List<Line> ls = [];
+  List<J> owners = [];
+  bool expanding = false,
+      selectedLine = false,
+      needEpisode = false,
+      inPlayer = false;
+  RequestScope? requests;
+  final choices = ValueNotifier<int>(0);
+  List<J> get alternatives => maps(widget.video['alternates']);
   List<Episode> get eps => ls.isEmpty ? [] : ls[line].episodes;
   J? previous;
   @override
@@ -25,6 +33,8 @@ class _Detail extends State<Detail> {
 
   @override
   void dispose() {
+    requests?.cancel();
+    choices.dispose();
     filterField.dispose();
     super.dispose();
   }
@@ -33,7 +43,10 @@ class _Detail extends State<Detail> {
     if (ls.isEmpty) return;
     final before = preserve ? eps[episode].name : str(previous?['episode']);
     line = index;
-    episode = matchEpisode(eps, before, fallback: preserve ? episode : 0);
+    final matched = exactEpisode(eps, before);
+    needEpisode = matched == null && before.isNotEmpty;
+    episode = matched ?? 0;
+    if (preserve && needEpisode) toast('当前线路没有明确对应的「$before」，请重新选集');
     chunk = (reverse ? eps.length - 1 - episode : episode) ~/ chunkSize;
     filterField.clear();
     filter = '';
@@ -42,7 +55,20 @@ class _Detail extends State<Detail> {
   void restore() {
     previous = box.find('history', v);
     if (ls.isEmpty) return;
-    var best = ls.indexWhere((l) => l.name == previous?['line']);
+    final preferred =
+        routeMemory.preferred(workKey(v)) ?? previous?['routeKey'];
+    var best = ls.indexed.toList().indexWhere(
+      (e) => routeKey(owners[e.$1], e.$2) == preferred,
+    );
+    if (best < 0) best = ls.indexWhere((l) => l.name == previous?['line']);
+    if (previous != null &&
+        (best < 0 ||
+            exactEpisode(ls[best].episodes, str(previous?['episode'])) ==
+                null)) {
+      best = ls.indexWhere(
+        (l) => exactEpisode(l.episodes, str(previous?['episode'])) != null,
+      );
+    }
     if (best < 0) {
       best = ls.indexWhere((l) => l.name.toLowerCase().contains('m3u8'));
     }
@@ -56,6 +82,8 @@ class _Detail extends State<Detail> {
 
   Future<void> load(J item, {bool force = false}) async {
     final id = ++serial;
+    requests?.cancel();
+    final operation = requests = RequestScope();
     setState(() {
       v = item;
       busy = true;
@@ -64,33 +92,57 @@ class _Detail extends State<Detail> {
       filterField.clear();
       expanded = generating = false;
       ls = [];
+      owners = [];
+      selectedLine = needEpisode = false;
+      expanding = false;
       previous = null;
       description = clean(v['vod_content']);
     });
     try {
-      final res = await box.fetch(
-        item['site'],
-        ids: str(item['vod_id']),
-        force: force,
-      );
+      final loaded = await box.details(item, force: force, scope: operation);
       if (!mounted || id != serial) return;
-      final full = maps(
-        res['list'],
-      ).where((e) => str(e['vod_id']) == str(item['vod_id'])).firstOrNull;
-      if (full == null) throw Exception('站点未返回该影片的详情');
-      v = {
-        ...item,
-        ...full,
-        if (str(full['vod_pic']).isEmpty) 'vod_pic': item['vod_pic'],
-      };
+      v = loaded;
     } catch (e) {
       if (id == serial) error = friendly(e);
     }
     if (!mounted || id != serial) return;
+    v = {...v, if (alternatives.length > 1) 'alternates': alternatives};
     ls = lines(v);
+    owners = List.filled(ls.length, v, growable: true);
     description = clean(v['vod_content']);
     restore();
+    final others = alternatives
+        .where((e) => uid(e) != uid(v) && compatibleWork(e, v))
+        .toList();
+    expanding = others.isNotEmpty;
     setState(() => busy = false);
+    if (!expanding) return;
+    final currentRoutes = ls;
+    await batch(others, (alt) async {
+      if (!mounted || id != serial) return;
+      try {
+        final full = await box.details(alt, force: force, scope: operation);
+        if (!mounted || id != serial || !compatibleWork(full, v)) return;
+        final added = lines(full);
+        if (added.isEmpty) return;
+        final wasEmpty = currentRoutes.isEmpty;
+        for (final route in added) {
+          owners.add(full);
+          currentRoutes.add(route);
+        }
+        if (wasEmpty) error = '';
+        if (!inPlayer &&
+            (wasEmpty ||
+                (!selectedLine && filter.isEmpty && chunk == 0 && !reverse))) {
+          restore();
+        }
+        choices.value++;
+        setState(() {});
+      } catch (_) {
+        // A failed alternate must never hide the selected site's episodes.
+      }
+    });
+    if (mounted && id == serial) setState(() => expanding = false);
   }
 
   Future<void> ai() async {
@@ -128,13 +180,24 @@ class _Detail extends State<Detail> {
   }
 
   Future<void> play(int i) async {
+    inPlayer = true;
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => Watch(video: v, lines: ls, line: line, index: i),
+        builder: (_) => Watch(
+          video: v,
+          lines: ls,
+          origins: owners,
+          updates: choices,
+          line: line,
+          index: i,
+          pinned: selectedLine,
+        ),
       ),
     );
     if (!mounted) return;
+    inPlayer = false;
+    needEpisode = false;
     final saved = box.find('history', v);
     setState(() {
       if (saved != null && saved != previous) {
@@ -242,10 +305,14 @@ class _Detail extends State<Detail> {
               gap,
               flow([
                 btn(
-                  resume > 0
+                  needEpisode
+                      ? '请重新选集'
+                      : resume > 0
                       ? '继续 · ${eps[episode].name}  ${clockText(resume)}'
                       : '立即播放',
-                  eps.isEmpty || busy ? null : () => play(episode),
+                  eps.isEmpty || busy || needEpisode
+                      ? null
+                      : () => play(episode),
                   primary: true,
                   icon: Icons.play_arrow_rounded,
                 ),
@@ -269,7 +336,12 @@ class _Detail extends State<Detail> {
 
   @override
   Widget build(BuildContext context) {
-    final alternatives = maps(widget.video['alternates']);
+    final numbers = catalogueNumbers(
+      ls,
+      total: number(v['vod_total'], 0, max: 100000) > 0
+          ? number(v['vod_total'], 0, max: 100000)
+          : null,
+    );
     final matches = [
       for (int i = 0; i < eps.length; i++)
         if (filter.isEmpty ||
@@ -334,19 +406,29 @@ class _Detail extends State<Detail> {
                 child: page([
                   info(),
                   gap,
+                  if (expanding) const LinearProgressIndicator(minHeight: 2),
                   if (busy)
                     const LinearProgressIndicator(minHeight: 2)
                   else ...[
                     if (error.isNotEmpty)
                       empty(error, () => load(v, force: true)),
-                    if (ls.isEmpty && error.isEmpty)
+                    if (ls.isEmpty && error.isEmpty && !expanding)
                       empty('暂无可播放剧集，请尝试切换站点', () => load(v, force: true))
                     else if (ls.isNotEmpty) ...[
                       const Divider(color: edge),
                       gap,
                       Row(
                         children: [
-                          Expanded(child: label('选集', bold: true, size: 18)),
+                          Expanded(
+                            child: label(
+                              numbers.isEmpty
+                                  ? '选集'
+                                  : '选集  ·  可用 ${numbers.length} 集',
+                              bold: true,
+                              size: 17,
+                              max: 1,
+                            ),
+                          ),
                           SizedBox(
                             width: 175,
                             child: TextField(
@@ -387,9 +469,12 @@ class _Detail extends State<Detail> {
                       flow([
                         for (final (i, l) in ls.indexed)
                           tab(
-                            '${l.name}  ${l.episodes.length}',
+                            '${alternatives.length > 1 ? '${owners[i]["site"]["name"]} · ' : ''}${l.name}  ${l.episodes.length}',
                             line == i,
-                            () => setState(() => chooseLine(i, preserve: true)),
+                            () => setState(() {
+                              selectedLine = true;
+                              chooseLine(i, preserve: true);
+                            }),
                           ),
                       ]),
                       gap,
@@ -419,7 +504,10 @@ class _Detail extends State<Detail> {
                                 child: btn(
                                   eps[i].name,
                                   () => play(i),
-                                  primary: i == episode && previous != null,
+                                  primary:
+                                      !needEpisode &&
+                                      i == episode &&
+                                      previous != null,
                                 ),
                               ),
                             ),
