@@ -507,6 +507,15 @@ class Box {
               'site': site,
               'vod_name': clean(title(v)),
               'vod_pic': absolute(url, v['vod_pic']),
+              for (final key in [
+                'vod_pic_slide',
+                'vod_pic_thumb',
+                'backdrop',
+                'banner',
+              ])
+                if (v[key] is String) key: absolute(url, v[key]),
+              if (v['vod_play_url'] is String && !usesPlayApi(site))
+                '_mediaBase': url,
             },
       ];
       if (!auditing &&
@@ -898,8 +907,9 @@ List<Line> lines(J v) {
     final eps = <Episode>[];
     for (final s in g.split('#')) {
       final k = web(s) ? -1 : s.indexOf(r'$');
-      final url = s.substring(k + 1).trim();
-      if (web(url) || opaque && url.isNotEmpty) {
+      final path = s.substring(k + 1).trim();
+      final url = opaque ? path : _mediaPath(str(v['_mediaBase']), path);
+      if (url.isNotEmpty) {
         eps.add((
           name: k <= 0 ? '第 ${eps.length + 1} 集' : s.substring(0, k).trim(),
           url: url,

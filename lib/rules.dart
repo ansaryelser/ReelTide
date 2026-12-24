@@ -284,9 +284,11 @@ extension RuleAdapter on Box {
         data: {'list': [], 'class': page.categories},
       );
     }
+    var base = page.url;
     final raw = await get(
       page.url,
       scope: scope,
+      resolved: (address) => base = address,
       extra: {
         ...siteHeaders(site, page.url),
         if (web(page.home) &&
@@ -295,7 +297,16 @@ extension RuleAdapter on Box {
       },
     );
     scope?.check();
-    final data = await _parseRulePage(page, raw, req);
-    return (base: page.url, length: raw.length, data: data);
+    final resolved = base == page.url
+        ? page
+        : RulePage._(
+            page.fields,
+            base,
+            page.home,
+            page.categories,
+            page.headers,
+          );
+    final data = await _parseRulePage(resolved, raw, req);
+    return (base: base, length: raw.length, data: data);
   }
 }

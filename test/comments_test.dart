@@ -2,6 +2,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reeltide/core.dart';
 
 void main() {
+  test('字幕支持格式化数组和多层列表，长响应在后台处理，ASS 直接加载', () async {
+    const base = 'https://sample.invalid/redirect/index.json';
+    final files = await matchChoices(
+      '[\n  {"name":"中英","file":"./dual.vtt"}\n]',
+      base,
+    );
+    expect(files.single.url, 'https://sample.invalid/redirect/dual.vtt');
+    final nested = await matchChoices(
+      '{"padding":"${"a" * 65000}","data":{"results":[{"url":"../zh.srt"}]}}',
+      base,
+    );
+    expect(nested.single.url, 'https://sample.invalid/zh.srt');
+    expect(await matchChoices('[Script Info]\nTitle: 海风', base), isEmpty);
+    expect(
+      await matchChoices('[{"p":"0.5,1,123,1","m":"test"}]', base),
+      isEmpty,
+    );
+  });
   test('XML、JSON、ASS 按时间排序去重并识别颜色、固定位置与转义', () {
     final xml = parseBullets(
       '<i><d p="2.5,4,23,255">浪 &amp; 花</d><d p="0,5,23,1">第一条</d></i>',

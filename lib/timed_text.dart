@@ -161,9 +161,15 @@ class _TimedText {
         if (!active() || template == null || template.isEmpty) return;
         uri = matchEndpoint(template, s.widget.video, s.ep.name);
         filename = Uri.parse(uri).host;
-        raw = await box.get(uri, scope: scope);
+        var base = uri;
+        raw = await box.get(
+          uri,
+          scope: scope,
+          resolved: (address) => base = address,
+        );
         if (!active()) return;
-        final choices = matchingFiles(raw, uri);
+        final choices = await matchChoices(raw, base);
+        if (!active()) return;
         if (choices.isNotEmpty) {
           final route = context;
           if (!route.mounted) return;

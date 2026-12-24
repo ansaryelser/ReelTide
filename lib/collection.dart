@@ -222,15 +222,17 @@ extension BoardSources on Box {
         throw const FormatException('授权榜单需要 HTTPS');
       }
       if (uri.userInfo.isNotEmpty) throw const FormatException('请使用单独的授权字段');
+      var base = location;
       final response = await get(
         location,
         scope: scope,
+        resolved: (address) => base = address,
         limit: 8000000,
         redirects: authorization.isEmpty,
         extra: {if (authorization.isNotEmpty) 'Authorization': authorization},
       );
       scope.check();
-      return _readBoards(response, location);
+      return _readBoards(response, base);
     }
     final file = File(location);
     if (!file.isAbsolute || await file.length() > 8000000) {

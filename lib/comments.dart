@@ -133,14 +133,24 @@ String matchEndpoint(String template, J? video, String episode) {
 }
 
 typedef FileChoice = ({String label, String url});
+
+Future<List<FileChoice>> matchChoices(String raw, String base) async {
+  if (raw.length < 64000) return matchingFiles(raw, base);
+  return Isolate.run(() => matchingFiles(raw, base));
+}
+
 List<FileChoice> matchingFiles(String raw, String base) {
-  if (!raw.trimLeft().startsWith('{') && !raw.trimLeft().startsWith('[{')) {
-    return [];
-  }
+  if (!RegExp(r'^\s*(?:\{|\[\s*\{)').hasMatch(raw)) return [];
   final obj = jsonDecode(raw);
-  final dynamic list = obj is J
-      ? obj['list'] ?? obj['data'] ?? obj['results'] ?? [obj]
-      : obj;
+  dynamic list = obj;
+  for (int depth = 0; depth < 3 && list is J; depth++) {
+    final nested = list['list'] ?? list['data'] ?? list['results'];
+    if (nested is List || nested is J) {
+      list = nested;
+    } else {
+      list = [list];
+    }
+  }
   final out = <FileChoice>[];
   for (final item in maps(list)) {
     final path = absolute(

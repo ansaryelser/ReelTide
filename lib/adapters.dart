@@ -223,14 +223,19 @@ extension FeedAdapters on Box {
     };
     final endpoint = str(cfg[r.action] ?? defaults[r.action]);
     final location = web(endpoint) ? endpoint : appendEndpoint(api, endpoint);
-    final base = cmsUrl(location, {
+    var base = cmsUrl(location, {
       'limit': '30',
       'page': '${r.pg}',
       if (r.wd.isNotEmpty) 'text': r.wd,
       if (r.t.isNotEmpty) 'tid': r.t,
       if (r.ids.isNotEmpty) 'id': r.ids,
     });
-    final raw = await get(base, scope: scope, extra: siteHeaders(site, base));
+    final raw = await get(
+      base,
+      scope: scope,
+      extra: siteHeaders(site, base),
+      resolved: (address) => base = address,
+    );
     final json = jsonDecode(raw);
     final dynamic data = json is J ? json['data'] ?? json : json;
     final items = <J>[], cats = <J>[];

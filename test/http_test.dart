@@ -5,6 +5,107 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:reeltide/core.dart';
 
 void main() {
+  test('站点、规则、榜单与多画质输出以实际响应位置为准，保留不透明集号', () async {
+    final h = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => h.close(force: true));
+    final box = Box(), base = 'http://127.0.0.1:${h.port}';
+    final ids = <String>[];
+    h.listen((r) async {
+      final path = r.uri.path, q = r.uri.queryParameters;
+      if (!path.startsWith('/new/')) {
+        if (q.containsKey('play')) ids.add(q['play']!);
+        await r.response.redirect(
+          Uri.parse('/new${q.containsKey('play') ? '/play' : path}'),
+        );
+        return;
+      }
+      final res = r.response;
+      res.headers.contentType = ContentType.json;
+      final data = switch (path) {
+        '/new/play' => {
+          'url': ['高清', './film.mp4', '标清', '../low/movie.m3u8'],
+          'parse': 0,
+        },
+        '/new/board' => {
+          'subjects': [
+            {'title': '海风', 'cover': 'poster.jpg', 'banner': 'hero.jpg'},
+          ],
+        },
+        '/new/video_detail' => {
+          'data': {
+            'vod_id': '1',
+            'vod_name': '应用',
+            'vod_play_list': [
+              {
+                'urls': [
+                  {'name': '1', 'url': './ep.mp4'},
+                ],
+              },
+            ],
+          },
+        },
+        '/new/rule' => '<ul><li><a href="details/a">海风</a></li></ul>',
+        _ => {
+          'list': [
+            {
+              'vod_id': '1',
+              'vod_name': '海风',
+              'vod_pic': 'poster.jpg',
+              'banner': 'hero.jpg',
+              'vod_play_url': path.endsWith('remote')
+                  ? r'正片$movie.m3u8'
+                  : r'正片$movie.m3u8#花絮$./extra.mp4#无效$garbage#无效$file:///bad.mp4',
+            },
+          ],
+        },
+      };
+      res.write(data is String ? data : jsonEncode(data));
+      await res.close();
+    });
+    Future<J> item(String kind, String api, [J? ext]) async {
+      final site = {'uid': kind, 'api': api, 'adapter': kind, 'ext': ?ext};
+      return maps(
+        (await box.fetch(site, ids: kind == 'rule' ? '' : '1'))['list'],
+      ).single;
+    }
+
+    final cms = await item('cms', '$base/cms');
+    expect(cms['vod_pic'], '$base/new/poster.jpg');
+    expect(cms['banner'], '$base/new/hero.jpg');
+    expect(lines(cms).single.episodes.map((e) => e.url), [
+      '$base/new/movie.m3u8',
+      '$base/new/extra.mp4',
+    ]);
+    final app = await item('appysv2', base);
+    expect(lines(app).single.episodes.single.url, '$base/new/ep.mp4');
+    final remote = await item('t4', '$base/remote');
+    final route = lines(remote).single;
+    final variants = <String, ResolvedMedia>{};
+    final choice = await box.media(
+      route.episodes.single,
+      null,
+      remote,
+      route.name,
+      qualities: variants,
+    );
+    expect(ids, ['movie.m3u8']);
+    expect(choice.url, '$base/new/film.mp4');
+    expect(variants['标清']!.url, '$base/low/movie.m3u8');
+    final board = (await box.boards(
+      '$base/board',
+      '',
+      RequestScope(),
+    )).values.single.single;
+    expect(board['vod_pic'], '$base/new/poster.jpg');
+    expect(board['backdrop'], '$base/new/hero.jpg');
+    final html = await item('rule', base, {
+      'home': '/rule',
+      'list': 'li',
+      'link': 'a&&href',
+      'name': 'a&&Text',
+    });
+    expect(html['vod_id'], '$base/new/details/a');
+  });
   test('共享并发请求，强制刷新与清理缓存', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));

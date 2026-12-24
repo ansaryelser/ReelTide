@@ -2,6 +2,23 @@ part of 'core.dart';
 
 typedef Variants = Map<String, ResolvedMedia>;
 
+// Accept only explicit relative paths and recognizable media filenames.
+// Opaque episode ids are passed through to the provider unchanged.
+String _mediaPath(String base, String path) {
+  if (web(path)) return path;
+  if (!web(base) || path.isEmpty || path.contains(r'\')) return '';
+  final uri = Uri.tryParse(path);
+  if (uri == null || uri.hasScheme || uri.userInfo.isNotEmpty) return '';
+  if (!path.startsWith('/') &&
+      !path.startsWith('./') &&
+      !path.startsWith('../') &&
+      !mediaFile(uri.path) &&
+      !RegExp(r'\.html?$', caseSensitive: false).hasMatch(uri.path)) {
+    return '';
+  }
+  return absolute(base, path);
+}
+
 bool usesPlayApi(J site) => const {
   SiteKind.remote,
   SiteKind.cat,
@@ -111,11 +128,7 @@ extension PlaybackLinks on Box {
       final candidates = <String, String>{};
       void add(String label, dynamic raw) {
         final path = str(raw);
-        final u = web(path)
-            ? path
-            : path.startsWith('/')
-            ? absolute(base, path)
-            : '';
+        final u = _mediaPath(base, path);
         if (!web(u)) return;
         final name = label.isEmpty ? '画质 ${candidates.length + 1}' : label;
         candidates[name] = u;
@@ -129,9 +142,9 @@ extension PlaybackLinks on Box {
               str(entry['name'] ?? entry['label'] ?? entry['quality']),
               entry['url'],
             );
-          } else if (!web(str(entry)) &&
+          } else if (_mediaPath(base, str(entry)).isEmpty &&
               i + 1 < value.length &&
-              web(str(value[i + 1]))) {
+              _mediaPath(base, str(value[i + 1])).isNotEmpty) {
             add(str(entry), value[++i]);
           } else {
             add('', entry);
@@ -174,9 +187,11 @@ extension PlaybackLinks on Box {
                     ? str(site['ext'])
                     : jsonEncode(site['ext']),
             });
+      var basePage = endpoint;
       final response = await get(
         endpoint,
         scope: scope,
+        resolved: (actual) => basePage = actual,
         extra: siteHeaders(site, endpoint),
         post: cat
             ? {
@@ -186,7 +201,7 @@ extension PlaybackLinks on Box {
               }
             : null,
       );
-      unpack(jsonDecode(response), endpoint);
+      unpack(jsonDecode(response), basePage);
     } else if (!web(url)) {
       throw const FormatException('仅支持 HTTP(S) 地址');
     }
