@@ -39,6 +39,8 @@ class _Response extends Stream<List<int>> implements HttpClientResponse {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+final _requests = <Uri>[];
+
 class _Request extends Fake implements HttpClientRequest {
   final Uri url;
   _Request(this.url);
@@ -48,6 +50,7 @@ class _Request extends Fake implements HttpClientRequest {
   HttpHeaders get headers => _Headers();
   @override
   Future<HttpClientResponse> close() async {
+    _requests.add(url);
     if (url.host == 'board.invalid') {
       return _Response({
         'subjects': [
@@ -69,7 +72,7 @@ class _Request extends Fake implements HttpClientRequest {
         {'type_id': 1, 'type_name': '电影片', 'type_pid': 0},
         {'type_id': 6, 'type_name': '动作片', 'type_pid': 1},
       ],
-      'pagecount': 2,
+      'pagecount': q['wd'] == '短页' && url.host == 'b.invalid' ? 1 : 2,
       'list': [
         {
           'vod_id': 'a',
@@ -109,6 +112,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory dir;
   setUp(() {
+    _requests.clear();
     dir = Directory.systemTemp.createTempSync();
     box.file = File('${dir.path}/test.json');
     box.invalidate();
@@ -186,6 +190,54 @@ void main() {
       await t.tap(find.byTooltip('清空搜索'));
       await t.pumpAndSettle();
       expect(find.text('本次搜索'), findsOneWidget);
+    }, _Network()),
+  );
+  testWidgets(
+    '按站筛选保留第二页，跳过无更多页的来源，不重复搜索',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      await app(t);
+      await t.enterText(find.byType(EditableText).first, '短页');
+      await t.testTextInput.receiveAction(TextInputAction.search);
+      await t.pumpAndSettle();
+      int calls() =>
+          _requests.where((u) => u.queryParameters['wd'] == '短页').length;
+      expect(calls(), 2);
+      await click(t, '下一页');
+      expect(calls(), 3);
+      expect(find.text('第二页'), findsOneWidget);
+      await click(t, '乙站  0');
+      expect(find.text('返回第一页'), findsOneWidget);
+      await click(t, '甲站  2');
+      expect(find.text('第二页'), findsOneWidget);
+      await click(t, '全部站点');
+      expect(find.text('第二页'), findsOneWidget);
+      expect(calls(), 3);
+      expect(t.takeException(), isNull);
+    }, _Network()),
+  );
+
+  testWidgets(
+    '停用限定搜索的站点，不把旧关键词转发到其他站点',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      await app(t);
+      await t.tap(find.byTooltip('搜索范围 · 全部 · 甲站'));
+      await t.pumpAndSettle();
+      await click(t, '本站 · 甲站');
+      await t.enterText(find.byType(EditableText).first, '私人片单');
+      await t.testTextInput.receiveAction(TextInputAction.search);
+      await t.pumpAndSettle();
+      await click(t, '影视源');
+      await t.tap(find.byType(Switch).first);
+      await t.pumpAndSettle();
+      await click(t, '聚合搜索');
+      expect(find.text('本次搜索'), findsOneWidget);
+      expect(
+        _requests
+            .where((u) => u.queryParameters['wd'] == '私人片单')
+            .map((u) => u.host),
+        ['a.invalid'],
+      );
+      expect(t.takeException(), isNull);
     }, _Network()),
   );
   testWidgets(

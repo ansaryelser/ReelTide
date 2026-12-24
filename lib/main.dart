@@ -393,7 +393,9 @@ class Catalog extends StatefulWidget {
   final String siteId, type;
   final SearchRange range;
   final String anchor;
+  final bool reload;
   const Catalog({
+    this.reload = false,
     this.range = SearchRange.all,
     this.anchor = '',
     this.query,
@@ -445,8 +447,14 @@ class _Catalog extends State<Catalog> {
   late bool filter = box.data['filter'] != false;
   String sort = '综合';
   bool collapse = false;
+  int revision = 0;
+  (int, String, bool, String)? lastFilter;
+  int hidden = 0;
+  List<J> videos = const [];
+  Timer? painting;
   @override
   void dispose() {
+    painting?.cancel();
     generation++;
     runScope?.cancel();
     scroll.dispose();
@@ -460,11 +468,12 @@ class _Catalog extends State<Catalog> {
     if (site.isNotEmpty && !available.any((v) => v['uid'] == site)) {
       site = t = '';
     }
-    load();
+    load(force: widget.reload);
   }
 
   Future<void> load({bool force = false, bool retry = false}) async {
     final run = ++generation;
+    painting?.cancel();
     runScope?.cancel();
     final scope = runScope = RequestScope();
     if (search && widget.query!.isEmpty) return;
@@ -479,8 +488,9 @@ class _Catalog extends State<Catalog> {
     if (scroll.hasClients && !retry) scroll.jumpTo(0);
     setState(() {
       if (!retry) {
+        revision++;
         results.clear();
-        pages.clear();
+        if (!search || pg == 1 || force) pages.clear();
       }
       if (force && !retry) trees.clear();
       errors.clear();
@@ -488,6 +498,14 @@ class _Catalog extends State<Catalog> {
       done = retry ? available.length - targets.length : 0;
     });
     bool active() => mounted && run == generation;
+    void repaint() {
+      if (!active() || painting?.isActive == true) return;
+      if (done == 1) setState(() {});
+      painting = Timer(const Duration(milliseconds: 90), () {
+        if (active() && busy) setState(() {});
+      });
+    }
+
     await batch(targets, (s) async {
       if (!active()) return;
       final id = str(s['uid']);
@@ -520,6 +538,7 @@ class _Catalog extends State<Catalog> {
       }
 
       try {
+        if (search && !retry && !force && pg > (pages[id] ?? pg)) return;
         if (!search && minor.isNotEmpty && t.isEmpty) await categories();
         if (!active()) return;
         final category = trees[id]?[major]?[minor];
@@ -536,9 +555,10 @@ class _Catalog extends State<Catalog> {
         );
         if (!active()) return;
         results[id] = maps(res['list']);
+        revision++;
         pages[id] = number(res['pagecount'], 1, max: 10000000);
         if (!search && !trees.containsKey(id)) {
-          setState(() {});
+          if (results.length == 1) setState(() {});
           try {
             await categories(res);
           } catch (_) {
@@ -548,10 +568,16 @@ class _Catalog extends State<Catalog> {
       } catch (e) {
         if (active()) errors[id] = friendly(e);
       } finally {
-        if (active()) setState(() => done++);
+        if (active()) {
+          done++;
+          repaint();
+        }
       }
     });
-    if (active()) setState(() => busy = false);
+    if (active()) {
+      painting?.cancel();
+      setState(() => busy = false);
+    }
   }
 
   void selectSite(String id) {
@@ -565,20 +591,19 @@ class _Catalog extends State<Catalog> {
       choose('', '');
       return;
     }
-    if (pg > 1) {
-      pg = 1;
-      load();
-    }
+    if (scroll.hasClients) scroll.jumpTo(0);
   }
 
-  @override
-  Widget build(BuildContext context) {
+  void prepareResults() {
+    final next = (revision, site, filter, sort);
+    if (next == lastFilter) return;
+    lastFilter = next;
     final items = [
       for (final s in available)
         if (site.isEmpty || s['uid'] == site) ...?results[s['uid']],
     ];
-    final hidden = filter && search ? items.where(extraClip).length : 0;
-    final videos = mergeVideos(
+    hidden = filter && search ? items.where(extraClip).length : 0;
+    videos = mergeVideos(
       hidden == 0 ? items : items.where((v) => !extraClip(v)),
       merge: site.isEmpty,
     );
@@ -587,6 +612,11 @@ class _Catalog extends State<Catalog> {
     if (sort == '年份') {
       videos.sort((a, b) => str(b['vod_year']).compareTo(str(a['vod_year'])));
     }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    prepareResults();
     final groups = combined;
     final wide =
         MediaQuery.sizeOf(context).width >= 1120 && available.length > 3;
@@ -698,7 +728,7 @@ class _Catalog extends State<Catalog> {
                   : null,
               icon: const Icon(Icons.chevron_left),
             ),
-            label('$pg / $total', color: grey),
+            label(pg > total ? '第 $pg 页' : '$pg / $total', color: grey),
             IconButton(
               tooltip: '下一页',
               onPressed: pg < total && !busy
@@ -742,7 +772,17 @@ class _Catalog extends State<Catalog> {
                   ),
             ],
           ),
-        if (!busy && videos.isEmpty)
+        if (!busy && search && pg > total && site.isNotEmpty)
+          Center(
+            child: flow([
+              label('该站点共有 $total 页', color: grey),
+              btn('返回第一页', () {
+                pg = 1;
+                load();
+              }),
+            ]),
+          )
+        else if (!busy && videos.isEmpty)
           empty(hidden > 0 ? '本页结果已被筛选隐藏，可关闭过滤后查看' : '本页暂无匹配结果')
         else if (videos.isNotEmpty)
           grid(videos),
@@ -759,7 +799,7 @@ class _Catalog extends State<Catalog> {
                       }
                     : null,
               ),
-              label('$pg / $total'),
+              label(pg > total ? '第 $pg 页' : '$pg / $total'),
               btn(
                 '下一页',
                 pg < total && !busy

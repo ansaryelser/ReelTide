@@ -18,6 +18,24 @@ class _Shell extends State<Shell> {
   bool slim = box.data['slim'] == true, busy = false, history = false;
   String query = '', siteId = '', type = '', anchor = '';
   SearchRange range = SearchRange.all;
+  bool reloadSearch = false;
+
+  void checkSearchScope() {
+    if (anchor.isEmpty ||
+        box.enabled.any((s) => s['uid'] == anchor && !off(s['searchable']))) {
+      return;
+    }
+    if (range != SearchRange.all) {
+      // Restoring an unavailable private scope must never resend the user's
+      // previous term to every enabled provider.
+      query = '';
+      reloadSearch = false;
+      versions[2]++;
+    }
+    anchor = '';
+    range = SearchRange.all;
+  }
+
   static const names = ['首页', '分类浏览', '聚合搜索', '电视直播', '收藏与历史', '影视源', '设置'];
   static const icons = [
     Icons.home_outlined,
@@ -105,7 +123,7 @@ class _Shell extends State<Shell> {
       focusSearch();
       return;
     }
-    if (term == query) box.invalidate();
+    reloadSearch = term == query;
     search.text = term;
     recentTerms.remove(term);
     recentTerms.insert(0, term);
@@ -126,10 +144,7 @@ class _Shell extends State<Shell> {
         visited.removeWhere((n) => n != index && n != 6);
         if (index < 5) versions[index]++;
         siteId = type = '';
-        if (!box.enabled.any((s) => s['uid'] == anchor)) {
-          range = SearchRange.all;
-          anchor = '';
-        }
+        checkSearchScope();
       });
     }
   }
@@ -160,6 +175,7 @@ class _Shell extends State<Shell> {
       busy = false;
       visited.removeWhere((n) => n != index && n != 6);
       if (index != 6) versions[index]++;
+      checkSearchScope();
     });
     toast(
       failures.isEmpty
@@ -184,7 +200,12 @@ class _Shell extends State<Shell> {
     2 =>
       query.isEmpty
           ? searchStart()
-          : Catalog(query: query, range: range, anchor: anchor),
+          : Catalog(
+              query: query,
+              range: range,
+              anchor: anchor,
+              reload: reloadSearch,
+            ),
     3 => const Live(),
     4 => Library(history),
     5 => Sites(updateCounts),
