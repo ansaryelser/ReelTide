@@ -207,6 +207,12 @@ class _DeviceManager extends State<_Devices> {
                     gap,
                     TextField(
                       controller: url,
+                      onChanged: (_) {
+                        if (code.text.isNotEmpty) {
+                          code.clear();
+                          setState(() => message = '地址已更改，请重新输入配对码');
+                        }
+                      },
                       enabled: !busy,
                       decoration: const InputDecoration(
                         labelText: '服务地址',

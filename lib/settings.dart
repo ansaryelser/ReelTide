@@ -30,6 +30,19 @@ class _Settings extends State<Settings> {
   String? old;
   int section = 0;
   bool busy = false, dirty = false;
+  late String aiOrigin = originOf(str(box.data['endpoint']));
+  String originOf(String raw) => web(raw) ? Uri.parse(raw).origin : '';
+  void changeEndpoint(String value) {
+    final next = originOf(value.trim());
+    if (next == aiOrigin) return;
+    aiOrigin = next;
+    final token = fields['token']!;
+    if (token.text.isNotEmpty) {
+      token.clear();
+      toast('接口来源已更换，请重新填写 API Key');
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -141,6 +154,9 @@ class _Settings extends State<Settings> {
     Widget? suffix,
   }) => TextField(
     controller: fields[k],
+    onChanged: k == 'endpoint' ? changeEndpoint : null,
+    autocorrect: k != 'token',
+    enableSuggestions: k != 'token',
     obscureText: k == 'token',
     style: const TextStyle(fontSize: 14),
     decoration: InputDecoration(

@@ -463,6 +463,79 @@ void main() {
     }, _Network()),
   );
   testWidgets(
+    '更换媒体库来源清空旧密码和令牌，同源改路径不清空',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      box.data['mySites'] = [
+        {
+          'name': '资料站',
+          'key': 'fixture',
+          'adapter': 'alist',
+          'api': 'https://a.invalid',
+          'token': 'secret',
+          'password': 'test',
+          'home': false,
+        },
+      ];
+      await app(t);
+      await click(t, '影视源');
+      await t.tap(find.byTooltip('管理站点'));
+      await t.pumpAndSettle();
+      await click(t, '编辑站点');
+      final field = find.widgetWithText(TextField, '服务根地址');
+      String value(String label) => t
+          .widget<TextField>(find.widgetWithText(TextField, label))
+          .controller!
+          .text;
+      await t.enterText(field, 'https://a.invalid/library');
+      expect(value('访问令牌（可选）'), 'secret');
+      await t.enterText(field, 'https://a.invalid:8888/library');
+      expect(value('访问令牌（可选）'), isEmpty);
+      expect(value('目录密码（可选）'), isEmpty);
+      await click(t, '保存站点');
+      expect(box.sites.first['token'], isEmpty);
+      expect(box.sites.first['password'], isEmpty);
+      expect(t.takeException(), isNull);
+    }, _Network()),
+  );
+  testWidgets(
+    '变更配对地址和 AI 接口来源不会继续使用旧凭据',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      box.data.addAll({
+        'endpoint': 'https://old.invalid/ai',
+        'model': 'local',
+        'token': 'secret',
+      });
+      await app(t);
+      await click(t, '设置');
+      await click(t, '配对服务');
+      final code = find.widgetWithText(TextField, '一次性配对码');
+      await t.enterText(code, 'old');
+      await t.enterText(
+        find.widgetWithText(TextField, '服务地址'),
+        'http://127.0.0.1:9999/',
+      );
+      expect(t.widget<TextField>(code).controller!.text, isEmpty);
+      await t.tap(find.byType(BackButton));
+      await t.pumpAndSettle();
+      await click(t, 'AI 看点');
+      await t.enterText(
+        find.widgetWithText(TextField, '接口完整地址'),
+        'https://new.invalid/ai',
+      );
+      await t.pumpAndSettle();
+      expect(
+        t
+            .widget<TextField>(find.widgetWithText(TextField, 'API Key'))
+            .controller!
+            .text,
+        isEmpty,
+      );
+      await click(t, '保存设置');
+      expect(box.data['token'], isEmpty);
+      expect(t.takeException(), isNull);
+    }, _Network()),
+  );
+  testWidgets(
     '启用与停用影视源后首页栏目立即刷新',
     (t) => HttpOverrides.runWithHttpOverrides(() async {
       await app(t);

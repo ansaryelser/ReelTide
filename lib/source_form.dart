@@ -39,6 +39,20 @@ class _SourceFormState extends State<_SourceForm> {
       ),
   };
   String error = '';
+  late String origin = hostOf(str(initial['api']));
+  String hostOf(String url) => web(url) ? Uri.parse(url).origin : '';
+  void updateOrigin(String raw) {
+    final next = hostOf(raw.trim());
+    if (origin == next) return;
+    origin = next;
+    if (fields['token']!.text.isNotEmpty ||
+        fields['password']!.text.isNotEmpty) {
+      fields['token']!.clear();
+      fields['password']!.clear();
+      setState(() => error = '服务地址已更换，请重新填写令牌和目录密码');
+    }
+  }
+
   @override
   void dispose() {
     for (final c in fields.values) {
@@ -65,6 +79,9 @@ class _SourceFormState extends State<_SourceForm> {
     padding: const EdgeInsets.only(bottom: 14),
     child: TextField(
       controller: fields[key],
+      onChanged: key == 'api' ? updateOrigin : null,
+      autocorrect: !password,
+      enableSuggestions: !password,
       obscureText: password,
       maxLines: lines,
       decoration: InputDecoration(labelText: label, hintText: hint),
@@ -98,7 +115,7 @@ class _SourceFormState extends State<_SourceForm> {
     }
   }
 
-  void save() {
+  Future<void> save() async {
     final values = fields.map((k, c) => MapEntry(k, c.text.trim()));
     try {
       final address = values['api']!;
@@ -112,6 +129,17 @@ class _SourceFormState extends State<_SourceForm> {
           : decodeObject(values['advanced']!);
       if (kind == 'rule' && extra.isEmpty) {
         throw const FormatException('请粘贴规则或填写带 ext 的规则地址');
+      }
+      final previous = hostOf(str(initial['api']));
+      if (previous.isNotEmpty &&
+          previous != hostOf(address) &&
+          initial['advanced'] != null &&
+          extra.isNotEmpty) {
+        final accept = await confirm(
+          context,
+          '服务地址已更换。附加配置可能含有原站点的请求头和凭据，确认已检查并可用于 ${hostOf(address)}？',
+        );
+        if (!mounted || !accept) return;
       }
       final config = kind == 'rule' && !extra.containsKey('ext')
           ? {'ext': extra}
@@ -226,7 +254,11 @@ class _SourceFormState extends State<_SourceForm> {
                   : '{"headers":{"User-Agent":"…"}}',
               lines: 4,
             ),
-            label('仅添加有权访问的服务。令牌和目录密码保存在本机配置文件中，请勿分享。', size: 12, color: grey),
+            label(
+              '仅添加有权访问的服务。令牌和目录密码以明文保存在本机，更换服务来源时会清空。',
+              size: 12,
+              color: grey,
+            ),
             if (error.isNotEmpty) label(error, color: Colors.deepOrange),
           ],
         ),
