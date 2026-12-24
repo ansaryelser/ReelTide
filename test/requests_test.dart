@@ -4,7 +4,46 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:reeltide/core.dart';
 
+class _ClosingClient extends Fake implements HttpClient {
+  final void Function() finish;
+  int closes = 0;
+  _ClosingClient(this.finish);
+  @override
+  void close({bool force = false}) {
+    if (++closes == 1) finish();
+  }
+}
+
 void main() {
+  test('关闭客户端同步触发完成回调时，释放与取消不会重入或漏掉其他连接', () {
+    final scope = RequestScope();
+    final clients = <_ClosingClient>[];
+    var callbacks = 0;
+    HttpOverrides.runZoned(
+      () {
+        scope.listen(() {
+          callbacks++;
+          scope.cancel();
+        });
+        for (int i = 0; i < 4; i++) {
+          scope.client();
+        }
+        scope.release(clients.first);
+        scope.cancel();
+        scope.cancel();
+        scope.release(clients.last);
+      },
+      createHttpClient: (_) {
+        late final _ClosingClient value;
+        value = _ClosingClient(() => scope.release(value));
+        clients.add(value);
+        return value;
+      },
+    );
+    expect(clients.map((e) => e.closes), [1, 1, 1, 1]);
+    expect(callbacks, 1);
+  });
+
   late HttpServer server;
   late String origin;
   late Box box;

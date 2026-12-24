@@ -30,8 +30,7 @@ class RequestScope {
   }
 
   void release(HttpClient client) {
-    _clients.remove(client);
-    client.close(force: true);
+    if (_clients.remove(client)) client.close(force: true);
   }
 
   void listen(void Function() f) {
@@ -43,10 +42,13 @@ class RequestScope {
   void cancel() {
     if (_cancelled) return;
     _cancelled = true;
-    for (final c in _clients) {
+    // close(force: true) may synchronously unwind a pending request and
+    // call release() again. Detach the whole batch before closing any socket.
+    final pending = _clients.toList(growable: false);
+    _clients.clear();
+    for (final c in pending) {
       c.close(force: true);
     }
-    _clients.clear();
     for (final f in _onCancel.toList()) {
       f();
     }
