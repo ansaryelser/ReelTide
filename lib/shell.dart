@@ -19,6 +19,7 @@ class _Shell extends State<Shell> {
   String query = '', siteId = '', type = '', anchor = '';
   SearchRange range = SearchRange.all;
   bool reloadSearch = false;
+  RequestScope? syncScope;
 
   void checkSearchScope() {
     if (anchor.isEmpty ||
@@ -161,18 +162,24 @@ class _Shell extends State<Shell> {
       toast('请先启用或添加配置源');
       return;
     }
+    final scope = syncScope = RequestScope();
     setState(() => busy = true);
-    final failures = <String>[];
-    await batch(box.active, (s) async {
-      try {
-        await box.sync(s['path'], old: s['path']);
-      } catch (e) {
-        failures.add('${s["name"] ?? "订阅"} · ${friendly(e)}');
-      }
-    });
+    final List<String> failures;
+    try {
+      failures = await box.syncAll(scope);
+    } on RequestCancelled {
+      if (mounted) toast('已取消同步，保留原配置');
+      return;
+    } catch (e) {
+      if (mounted) toast('同步失败，保留原配置 · ${friendly(e)}');
+      return;
+    } finally {
+      syncScope = null;
+      scope.cancel();
+      if (mounted) setState(() => busy = false);
+    }
     if (!mounted) return;
     setState(() {
-      busy = false;
       visited.removeWhere((n) => n != index && n != 6);
       if (index != 6) versions[index]++;
       checkSearchScope();
@@ -188,6 +195,7 @@ class _Shell extends State<Shell> {
   void dispose() {
     const MethodChannel('reeltide/window').setMethodCallHandler(null);
     FocusManager.instance.removeEarlyKeyEventHandler(onShortcut);
+    syncScope?.cancel();
     shellFocus.dispose();
     search.dispose();
     searchFocus.dispose();
@@ -396,16 +404,16 @@ class _Shell extends State<Shell> {
         }),
         const SizedBox(width: 8),
         Tooltip(
-          message: '同步所有启用的配置源',
+          message: busy ? '取消批量同步' : '同步所有启用的配置源',
           child: TextButton.icon(
-            onPressed: busy ? null : sync,
+            onPressed: busy ? syncScope?.cancel : sync,
             icon: busy
                 ? const SizedBox.square(
                     dimension: 14,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   )
                 : const Icon(Icons.sync, size: 18),
-            label: Text(busy ? '同步中…' : '同步配置'),
+            label: Text(busy ? '停止同步' : '同步配置'),
           ),
         ),
         PopupMenuButton<String>(

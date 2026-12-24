@@ -293,13 +293,14 @@ class Box {
         (a) => sameVideo(a, item) || (key == 'history' && sameWork(a, item)),
       )
       .firstOrNull;
-  Future<void> sync(String path, {String? old, String? alias}) async {
-    final txt = path == bundled
-        ? await rootBundle.loadString('assets/public-sources.json')
-        : web(path)
-        ? await get(path)
-        : await File(path).readAsString();
-    final obj = await subscription(txt, path);
+  Future<void> sync(
+    String path, {
+    String? old,
+    String? alias,
+    RequestScope? scope,
+  }) async {
+    final obj = await _readSubscription(path, scope, parallel.clamp(1, 4));
+    scope?.check();
     final list = sources;
     final i = list.indexWhere((s) => s['path'] == (old ?? path));
     if (old != null && i < 0) return;
@@ -307,18 +308,16 @@ class Box {
       throw Exception('该订阅已存在');
     }
     final prev = i < 0 ? <String, dynamic>{} : list[i];
-    final entry = {
-      ...obj,
-      'path': path,
-      'alias': alias ?? prev['alias'],
-      'enabled': prev['enabled'] ?? true,
-      'updated': DateTime.now().toString().substring(0, 16),
-    };
+    final entry = _sourceEntry(obj, path, prev, alias: alias);
     if (i < 0) {
       list.add(entry);
     } else {
       list[i] = entry;
     }
+    _replaceSources(list);
+  }
+
+  void _replaceSources(List<J> list) {
     final previous = data['sources'];
     data['sources'] = list;
     try {
@@ -649,7 +648,10 @@ J parseConfig(String raw, String origin) {
     decoded = jsonDecode(relaxedJson(text));
   }
   if (decoded is! J) throw const FormatException('订阅应为 JSON 对象');
-  final obj = decoded;
+  return _configData(decoded, origin);
+}
+
+J _configData(J obj, String origin) {
   String url(dynamic input) {
     final s = str(input);
     if (s.startsWith('//')) return 'https:$s';
@@ -667,11 +669,16 @@ J parseConfig(String raw, String origin) {
 
   final used = <String>{};
   final sites = <J>[];
-  for (final s in maps(obj['sites'])) {
+  final input = maps(obj['sites']);
+  var duplicate = 0;
+  for (final s in input) {
     final api = url(s['api'] ?? s['url']);
     if (api.isEmpty) continue;
     final key = str(s['key']).isEmpty ? api : str(s['key']);
-    if (!used.add(key)) continue;
+    if (!used.add(key)) {
+      duplicate++;
+      continue;
+    }
     final rawRules = s['rules'] ?? s['rule'];
     final rules = <String, dynamic>{};
     if (rawRules is J) {
@@ -737,7 +744,23 @@ J parseConfig(String raw, String origin) {
   if (sites.isEmpty && lives.isEmpty && parses.isEmpty) {
     throw const FormatException('订阅没有可用的站点、直播或解析接口');
   }
-  return {...obj, 'sites': sites, 'lives': lives, 'parses': parses};
+  int count(String key) => obj[key] is List ? (obj[key] as List).length : 0;
+  final missing = count('sites') - sites.length - duplicate;
+  final badLive = count('lives') - lives.length;
+  final badParse = count('parses') - parses.length;
+  final warnings = [
+    if (missing > 0) '跳过 $missing 个格式错误或缺少接口的站点',
+    if (duplicate > 0) '跳过 $duplicate 个标识重复的站点',
+    if (badLive > 0) '跳过 $badLive 个无效直播源',
+    if (badParse > 0) '跳过 $badParse 个无效解析接口',
+  ];
+  return {
+    ...(Map.of(obj)..remove('warnings')),
+    'sites': sites,
+    'lives': lives,
+    'parses': parses,
+    if (warnings.isNotEmpty) 'warnings': warnings,
+  };
 }
 
 String cmsUrl(String api, Map<String, String> query) {

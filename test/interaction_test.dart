@@ -613,6 +613,43 @@ void main() {
     }, _Network()),
   );
   testWidgets(
+    '窄窗显示订阅接入状态，隐藏配置路径与接口凭证',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      final entry = box.sources.single;
+      entry['path'] = 'https://src.invalid/secret?token=example';
+      entry['warnings'] = ['跳过 1 个标识重复的站点'];
+      entry['sites'] = [
+        ...maps(entry['sites']),
+        {'key': 'x', 'name': '扩展', 'api': 'csp_Sample', 'type': 3},
+        {'key': 'y', 'name': '未知', 'api': 'unknown'},
+        {
+          'key': 'z',
+          'name': 'https://abc.invalid/?token=example',
+          'api': 'csp_Secret',
+        },
+      ];
+      await app(t, width: 760, height: 520);
+      await t.tap(find.byTooltip('设置').first);
+      await t.pumpAndSettle();
+      final info = find.byTooltip('查看接入情况');
+      await t.ensureVisible(info);
+      await t.pumpAndSettle();
+      expect(find.text('https://src.invalid'), findsOneWidget);
+      expect(find.textContaining('token=example'), findsNothing);
+      await t.tap(info);
+      await t.pumpAndSettle();
+      expect(find.text('订阅接入情况'), findsOneWidget);
+      expect(find.textContaining('已识别 2 / 5'), findsOneWidget);
+      expect(find.textContaining('待配对'), findsWidgets);
+      expect(find.textContaining('暂不支持'), findsOneWidget);
+      expect(find.text('跳过 1 个标识重复的站点'), findsOneWidget);
+      expect(find.textContaining('token=example'), findsNothing);
+      await click(t, '关闭');
+      expect(t.takeException(), isNull);
+    }, _Network()),
+  );
+
+  testWidgets(
     '设置校验失败不落盘，修正后立即生效',
     (t) => HttpOverrides.runWithHttpOverrides(() async {
       await app(t);

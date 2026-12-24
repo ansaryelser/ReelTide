@@ -249,7 +249,11 @@ void main() {
     expect(data['sites'], hasLength(2));
     expect(maps(data['sites']).map((s) => s['key']).toSet(), hasLength(2));
     expect(maps(data['sites']).first['api'], '$origin/api');
-    expect(hits.map((e) => e.url.path), ['/a', '/nested', '/b', '/missing']);
+    expect(
+      hits.map((e) => e.url.path),
+      unorderedEquals(['/a', '/nested', '/b', '/missing']),
+    );
+    expect(maps(data['sites']).map((s) => s['group']), ['组一', '仓库 2']);
     expect(data['warnings'], hasLength(2));
     await expectLater(
       box.subscription('{"urls":["/root"]}', '$origin/root'),

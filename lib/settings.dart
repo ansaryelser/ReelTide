@@ -28,6 +28,7 @@ class _Settings extends State<Settings> {
   static const sections = ['配置源', '通用与播放', 'AI 看点', '数据与缓存'];
   final scroll = ScrollController();
   String? old;
+  RequestScope? syncing;
   int section = 0;
   bool busy = false, dirty = false;
   late String aiOrigin = originOf(str(box.data['endpoint']));
@@ -57,6 +58,7 @@ class _Settings extends State<Settings> {
 
   @override
   void dispose() {
+    syncing?.cancel();
     for (final c in [path, alias, ...fields.values]) {
       c.dispose();
     }
@@ -105,6 +107,7 @@ class _Settings extends State<Settings> {
       toast('请提供 HTTP(S) 网址或本地绝对路径');
       return;
     }
+    final scope = syncing = RequestScope();
     setState(() => busy = true);
     try {
       await box.sync(
@@ -115,14 +118,19 @@ class _Settings extends State<Settings> {
             ? null
             : addr,
         alias: form ? alias.text.trim() : null,
+        scope: scope,
       );
       if (!mounted) return;
       if (form) edit(null);
       widget.refresh();
       toast('已更新配置源');
+    } on RequestCancelled {
+      if (mounted) toast('已取消同步，保留原配置');
     } catch (e) {
-      toast('同步失败，已保留原配置 · ${friendly(e)}');
+      if (mounted) toast('同步失败，已保留原配置 · ${friendly(e)}');
     } finally {
+      scope.cancel();
+      syncing = null;
       if (mounted) setState(() => busy = false);
     }
   }
@@ -242,6 +250,88 @@ class _Settings extends State<Settings> {
     toast('设置已保存');
   }
 
+  String sourceLocation(String path) {
+    if (path == bundled) return '本地 · 内置订阅';
+    if (web(path)) return Uri.parse(path).origin;
+    return '本地 · ${path.split(RegExp(r"[/\\]")).last}';
+  }
+
+  void showAccess(J source) {
+    final warnings = source['warnings'] is List
+        ? (source['warnings'] as List).whereType<String>().toList()
+        : const <String>[];
+    final enabled = source['enabled'] != false;
+    final sites = enabled
+        ? box.sites.where((s) => s['source'] == source['path']).toList()
+        : maps(source['sites']);
+    final disabled = box.data['disabled'];
+    final skipped = disabled is List ? disabled.toSet() : const <Object?>{};
+    final entries = <({String name, String info, bool ready})>[];
+    for (final (i, site) in sites.indexed) {
+      final kind = classify(site);
+      final issue = siteIssue(site);
+      final name = str(site['name']);
+      final state = !enabled || skipped.contains(site['uid'])
+          ? '已停用'
+          : issue == null
+          ? '已识别'
+          : kind == SiteKind.script
+          ? '待配对'
+          : '暂不支持';
+      entries.add((
+        name: name.isEmpty || name.contains('://') ? '站点 ${i + 1}' : name,
+        info: '$state · ${kind.label}${issue == null ? "" : " · $issue"}',
+        ready: state == '已识别',
+      ));
+    }
+    final items = [
+      ...entries.where((e) => !e.ready),
+      ...entries.where((e) => e.ready),
+    ];
+    final count = entries.where((e) => e.ready).length;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('订阅接入情况'),
+        content: SizedBox(
+          width: 540,
+          height: 410,
+          child: ListView.builder(
+            itemCount: 1 + warnings.length + items.length,
+            itemBuilder: (_, index) {
+              if (index == 0) {
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: label(
+                    '已识别 $count / ${sites.length} 个站点  ·  ${maps(source["lives"]).length} 个直播源  ·  ${maps(source["parses"]).length} 个解析接口\n仅检查配置，实际连通性请用「站点体检」。',
+                    color: grey,
+                  ),
+                );
+              }
+              if (index <= warnings.length) {
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: label(warnings[index - 1], color: amber),
+                );
+              }
+              final entry = items[index - 1 - warnings.length];
+              return ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(
+                  entry.ready ? Icons.check_circle_outline : Icons.info_outline,
+                  color: entry.ready ? blue : amber,
+                ),
+                title: label(entry.name, max: 1, bold: true, size: 14),
+                subtitle: label(entry.info, color: grey),
+              );
+            },
+          ),
+        ),
+        actions: [btn('关闭', () => Navigator.pop(ctx))],
+      ),
+    );
+  }
+
   Widget subscription(J s) {
     final display = str(s['alias']).isEmpty ? str(s['name']) : str(s['alias']);
     return panel(
@@ -262,11 +352,7 @@ class _Settings extends State<Settings> {
                   size: 14,
                   max: 1,
                 ),
-                label(
-                  s['path'] == bundled ? '本地 · 内置订阅' : s['path'],
-                  max: 1,
-                  color: grey,
-                ),
+                label(sourceLocation(str(s['path'])), max: 1, color: grey),
                 label(
                   '${maps(s["sites"]).length} 个站点  ·  ${maps(s["lives"]).length} 个直播源  ·  ${maps(s["parses"]).length} 个解析接口   ${s["updated"] ?? ""}',
                   color: grey,
@@ -274,7 +360,7 @@ class _Settings extends State<Settings> {
                 ),
                 if (s['warnings'] is List)
                   label(
-                    '${s['warnings'].length} 个子订阅不可用',
+                    '${s['warnings'].length} 条导入提示，详见接入情况',
                     color: Colors.deepOrange,
                     size: 12,
                   ),
@@ -282,9 +368,17 @@ class _Settings extends State<Settings> {
             ),
           ),
           IconButton(
-            tooltip: '同步',
-            onPressed: busy ? null : () => sync(s['path']),
-            icon: const Icon(Icons.sync, size: 20),
+            tooltip: '查看接入情况',
+            onPressed: () => showAccess(s),
+            icon: const Icon(Icons.fact_check_outlined, size: 20),
+          ),
+          IconButton(
+            tooltip: busy ? '停止本次同步' : '同步',
+            onPressed: busy ? syncing?.cancel : () => sync(s['path']),
+            icon: Icon(
+              busy ? Icons.stop_circle_outlined : Icons.sync,
+              size: 20,
+            ),
           ),
           IconButton(
             tooltip: '编辑',
@@ -348,13 +442,17 @@ class _Settings extends State<Settings> {
               ),
             btn(
               busy
-                  ? '同步中…'
+                  ? '停止同步'
                   : old == null
                   ? '添加订阅'
                   : '保存修改',
-              busy ? null : () => sync(path.text.trim(), form: true),
+              busy ? syncing?.cancel : () => sync(path.text.trim(), form: true),
               primary: true,
-              icon: old == null ? Icons.add : Icons.check,
+              icon: busy
+                  ? Icons.stop_circle_outlined
+                  : old == null
+                  ? Icons.add
+                  : Icons.check,
             ),
             if (old != null) btn('取消编辑', busy ? null : () => edit(null)),
             if (!box.sources.any((s) => s['path'] == bundled))
