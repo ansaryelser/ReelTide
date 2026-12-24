@@ -53,6 +53,7 @@ class _SourceFormState extends State<_SourceForm> {
     't4': '远程服务 · T4',
     'catopen': '远程服务 · CatOpen',
     'appysv2': 'AppYs 接口',
+    'rule': '声明式网页规则',
   };
   Widget entry(
     String key,
@@ -69,6 +70,34 @@ class _SourceFormState extends State<_SourceForm> {
       decoration: InputDecoration(labelText: label, hintText: hint),
     ),
   );
+  Future<void> pickRule() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['js', 'json', 'txt'],
+      );
+      final path = result?.files.single.path;
+      if (path == null) return;
+      final file = File(path);
+      if (await file.length() > 2000000) {
+        throw const FormatException('规则超过 2 MB');
+      }
+      final data = ruleData(await file.readAsString());
+      if (!mounted) return;
+      fields['advanced']!.text = const JsonEncoder.withIndent(
+        '  ',
+      ).convert(data);
+      if (fields['api']!.text.isEmpty) {
+        fields['api']!.text = str(data['host'] ?? data['主页url']);
+      }
+      if (fields['name']!.text.isEmpty) {
+        fields['name']!.text = str(data['title']);
+      }
+    } catch (e) {
+      if (mounted) setState(() => error = friendly(e));
+    }
+  }
+
   void save() {
     final values = fields.map((k, c) => MapEntry(k, c.text.trim()));
     try {
@@ -78,9 +107,17 @@ class _SourceFormState extends State<_SourceForm> {
       }
       final extra = values['advanced']!.isEmpty
           ? <String, dynamic>{}
+          : kind == 'rule'
+          ? ruleData(values['advanced']!)
           : decodeObject(values['advanced']!);
+      if (kind == 'rule' && extra.isEmpty) {
+        throw const FormatException('请粘贴规则或填写带 ext 的规则地址');
+      }
+      final config = kind == 'rule' && !extra.containsKey('ext')
+          ? {'ext': extra}
+          : extra;
       final site = <String, dynamic>{
-        ...extra,
+        ...config,
         'key':
             initial['key'] ?? DateTime.now().microsecondsSinceEpoch.toString(),
         'name': values['name']!.isEmpty
@@ -177,9 +214,13 @@ class _SourceFormState extends State<_SourceForm> {
               onChanged: (v) => setState(() => home = v),
             ),
             const SizedBox(height: 10),
+            if (kind == 'rule') ...[
+              btn('从本机读取规则', pickRule, icon: Icons.folder_open_outlined),
+              const SizedBox(height: 10),
+            ],
             entry(
               'advanced',
-              '附加 JSON 配置（可选）',
+              kind == 'rule' ? '规则内容或带 ext 的 JSON 配置' : '附加 JSON 配置（可选）',
               hint: kind == 'rule'
                   ? '{"ext":{"list":"li","link":"a"}}'
                   : '{"headers":{"User-Agent":"…"}}',

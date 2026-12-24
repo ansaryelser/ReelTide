@@ -73,7 +73,7 @@ String? siteIssue(J site) {
     case SiteKind.unknown:
       return '缺少可识别的站点接口';
     case SiteKind.rules:
-      return '需要可解析的规则';
+      return ruleProblem(site);
     default:
       return web(siteBase(site)) ? null : '缺少 HTTP(S) 接口地址';
   }
@@ -130,12 +130,22 @@ String appendEndpoint(String root, String suffix) {
       .replaceFirst(RegExp(r'#$'), '');
 }
 
+Future<J> _parseSitePage(String raw, String base, J? rules, bool detail) async {
+  J read() =>
+      rules == null ? parseCms(raw) : parseHtml(raw, base, rules, detail);
+  if (raw.length < 65536 && (rules == null || raw.length < 32768)) {
+    return read();
+  }
+  return Isolate.run(read);
+}
+
 extension FeedAdapters on Box {
   Future<FeedResult> _feed(J site, FeedRequest req, RequestScope? scope) async {
     final issue = siteIssue(site);
     if (issue != null) throw FormatException(issue);
     final api = siteBase(site), kind = classify(site);
     final ext = siteOptions(site);
+    if (kind == SiteKind.rules) return _rules(site, req, scope);
     if (kind == SiteKind.alist) return _library(site, req, scope);
     if (kind == SiteKind.app) return _appFeed(site, req, scope);
     final rules = site['rules'];
@@ -183,9 +193,12 @@ extension FeedAdapters on Box {
       extra: siteHeaders(site, base),
     );
     scope?.check();
-    final result = kind == SiteKind.html && rules is J
-        ? parseHtml(raw, base, rules, req.ids.isNotEmpty)
-        : parseCms(raw);
+    final result = await _parseSitePage(
+      raw,
+      base,
+      kind == SiteKind.html && rules is J ? rules : null,
+      req.ids.isNotEmpty,
+    );
     return (data: result, base: base, length: raw.length);
   }
 

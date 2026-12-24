@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:crypto/crypto.dart' show sha256;
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:flutter/services.dart';
 import 'package:html/parser.dart' as html;
+import 'package:html/dom.dart' as dom;
 import 'package:xml/xml.dart';
 import 'package:lpinyin/lpinyin.dart';
 
@@ -16,6 +18,8 @@ part 'media_links.dart';
 part 'comments.dart';
 part 'playback.dart';
 part 'requests.dart';
+part 'rules.dart';
+part 'rule_data.dart';
 part 'search.dart';
 part 'tuning.dart';
 
@@ -174,14 +178,15 @@ class Box {
       )
       .toList();
   List<J> get sections {
+    final catalogue = cms;
     final result = <J>[
-      for (final s in cms.where(
+      for (final s in catalogue.where(
         (e) => e['manual'] == true && e['home'] == true,
       ))
         {'title': s['name'], 'site': s},
     ];
     for (final src in active) {
-      final ss = cms.where((a) => a['source'] == src['path']);
+      final ss = catalogue.where((a) => a['source'] == src['path']);
       final cfg = src['tvboxDesktop'];
       final rows = maps(
         cfg is Map && cfg['home'] is Map ? cfg['home']['sections'] : null,
@@ -507,7 +512,8 @@ class Box {
       final obj = result.data, url = result.base;
       obj['list'] = [
         for (final v in maps(obj['list']))
-          if (title(v).isNotEmpty && str(v['vod_id']).isNotEmpty)
+          if ((title(v).isNotEmpty || ids.isNotEmpty) &&
+              str(v['vod_id']).isNotEmpty)
             {
               ...v,
               'site': site,
@@ -572,6 +578,7 @@ class Box {
     return {
       ...item,
       ...full,
+      if (title(full).isEmpty) 'vod_name': item['vod_name'],
       if (str(full['vod_pic']).isEmpty) 'vod_pic': item['vod_pic'],
       if (str(full['vod_year']).isEmpty) 'vod_year': item['vod_year'],
       if (item.containsKey('alternates')) 'alternates': item['alternates'],
@@ -706,7 +713,11 @@ J parseConfig(String raw, String origin) {
       if (s['ext'] is String &&
           RegExp(r'^(\/|\.\.?\/)').hasMatch(str(s['ext'])))
         'ext': url(s['ext']),
-      'rules': rules.isEmpty ? null : rules,
+      'rules': classify(s) == SiteKind.rules && rawRules is J
+          ? rawRules
+          : rules.isEmpty
+          ? null
+          : rules,
     });
   }
   final lives = <J>[];
