@@ -62,6 +62,90 @@ class RequestCancelled implements Exception {
 
 typedef MediaProbe = ({int elapsed, int bytes, int playlists, String type});
 
+/// A source can authenticate requests to its own origin. A link or redirect
+/// to a different port, scheme or host must not inherit those credentials.
+Map<String, String> scopedHeaders(
+  String base,
+  String target,
+  Map<String, String> input,
+) {
+  if (input.isEmpty) return const {};
+  if (web(base) &&
+      web(target) &&
+      Uri.parse(base).origin == Uri.parse(target).origin) {
+    return input;
+  }
+  return {
+    for (final e in input.entries)
+      if (e.key.toLowerCase() == 'user-agent') e.key: e.value,
+  };
+}
+
+typedef _Response = ({
+  Uri uri,
+  HttpClientResponse response,
+  RequestTrace? trace,
+});
+
+extension _HttpReads on Box {
+  Future<_Response> _open(
+    HttpClient http,
+    String address, {
+    Map<String, String>? extra,
+    J? post,
+    String? token,
+    RequestScope? scope,
+    bool redirects = true,
+  }) async {
+    if (!web(address)) throw const FormatException('仅支持 HTTP(S) 地址');
+    var uri = Uri.parse(address);
+    final method = post == null ? 'GET' : 'POST';
+    final seen = <Uri>{};
+    var custom = {...headers(address), ...?extra};
+    while (true) {
+      scope?.check();
+      if (seen.length >= 6 || !seen.add(uri)) {
+        throw const FormatException('重定向次数过多或形成循环');
+      }
+      final req = await http.openUrl(method, uri);
+      req.followRedirects = false;
+      custom.forEach(req.headers.set);
+      if (post != null) {
+        req.headers.contentType = ContentType.json;
+        if (token != null && token.isNotEmpty) {
+          req.headers.set('Authorization', 'Bearer $token');
+        }
+        req.add(utf8.encode(jsonEncode(post)));
+      }
+      final trace = scope?.trace(method);
+      final res = await req.close();
+      trace?.receive(res);
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        return (uri: uri, response: res, trace: trace);
+      }
+      await res.listen((_) {}, onError: (_) {}).cancel();
+      // Never replay JSON bodies or bearer tokens on a redirected POST.
+      if (post != null ||
+          !redirects ||
+          !const {301, 302, 303, 307, 308}.contains(res.statusCode)) {
+        throw HttpException('HTTP ${res.statusCode}');
+      }
+      final next = absolute(
+        uri.toString(),
+        res.headers.value(HttpHeaders.locationHeader),
+      );
+      if (next.isEmpty) throw const FormatException('重定向地址无效');
+      final target = Uri.parse(next);
+      if (target.userInfo.isNotEmpty ||
+          uri.scheme == 'https' && target.scheme != 'https') {
+        throw const FormatException('拒绝不安全的重定向');
+      }
+      custom = scopedHeaders(uri.toString(), next, custom);
+      uri = target;
+    }
+  }
+}
+
 /// Only a bounded sample is read. An HLS manifest alone is never evidence of
 /// media data. Decode readiness is measured separately by the player.
 extension StreamChecks on Box {
@@ -80,20 +164,15 @@ extension StreamChecks on Box {
       }
       final client = local.client();
       try {
-        final uri = Uri.parse(url);
-        final req = await client.getUrl(uri);
-        final same = uri.origin == Uri.parse(media.url).origin;
-        final h = {...headers(url), if (same) ...media.headers};
-        h.forEach(req.headers.set);
-        final trace = scope?.trace('GET');
-        final response = await req.close();
-        trace?.receive(response);
-        if (response.statusCode < 200 || response.statusCode >= 300) {
-          throw HttpException('HTTP ${response.statusCode}');
-        }
-        final base = response.redirects
-            .fold(uri, (u, r) => u.resolveUri(r.location))
-            .toString();
+        final opened = await _open(
+          client,
+          url,
+          extra: scopedHeaders(media.url, url, media.headers),
+          scope: scope,
+        );
+        final base = opened.uri.toString(),
+            response = opened.response,
+            trace = opened.trace;
         final mime = response.headers.contentType?.mimeType ?? '';
         if (mime == 'text/html' || mime.contains('json')) {
           throw const FormatException('返回页面或错误信息');

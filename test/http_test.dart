@@ -180,4 +180,88 @@ void main() {
     await expectLater(b.get('$host/404'), throwsA(isA<HttpException>()));
     expect(seen, {'/read': 2, '/post': 1, '/404': 1});
   });
+
+  test('同源跳转保留鉴权，跨端口不传凭证，私有字段不接受站点覆盖', () async {
+    final a = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final b = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => a.close(force: true));
+    addTearDown(() => b.close(force: true));
+    final root = 'http://127.0.0.1:${a.port}',
+        other = 'http://127.0.0.1:${b.port}';
+    final seen = <String>[];
+    a.listen((r) async {
+      await r.drain<void>();
+      if (r.uri.path == '/api') {
+        await r.response.redirect(Uri.parse('/here'));
+      } else if (r.uri.path == '/here') {
+        if (r.headers.value('x-token') == 'local') seen.add('same');
+        await r.response.redirect(Uri.parse('$other/sub/item'));
+      } else if (r.uri.path == '/start') {
+        await r.response.redirect(Uri.parse('$other/p/list'));
+      } else {
+        await r.response.redirect(Uri.parse('/loop'));
+      }
+    });
+    b.listen((r) async {
+      seen.add(r.uri.path);
+      for (final name in ['authorization', 'cookie', 'x-token', 'referer']) {
+        if (r.headers.value(name) != null) seen.add('leaked $name');
+      }
+      if (r.uri.path == '/p/list') {
+        r.response.write('#EXTM3U\n#EXTINF:1,\nfirst.ts');
+      } else if (r.uri.path == '/p/first.ts') {
+        r.response.headers.contentType = ContentType('video', 'mp2t');
+        r.response.add(List.filled(188, 71));
+      } else {
+        r.response.write(
+          jsonEncode({
+            'list': [
+              {
+                'vod_id': 'a',
+                'vod_name': 'A',
+                'vod_pic': 'poster.png',
+                'folder': true,
+                'site': {},
+                'alternates': [{}],
+                '_subject': {},
+                'routeKey': 'xxx',
+                'position': 40,
+              },
+              {'vod_id': {}, 'vod_name': 'B'},
+            ],
+          }),
+        );
+      }
+      await r.response.close();
+    });
+    final box = Box();
+    const private = {
+      'X-Token': 'local',
+      'Authorization': 'Bearer local',
+      'Cookie': 'v=1',
+      'Referer': 'https://private.invalid/',
+    };
+    final site = {'uid': 'local', 'api': '$root/api', 'headers': private};
+    final v = maps((await box.fetch(site))['list']).single;
+    expect(v, {
+      'vod_id': 'a',
+      'vod_name': 'A',
+      'vod_pic': '$other/sub/poster.png',
+      'site': site,
+    });
+    expect(
+      (await box.probeMedia((url: '$root/start', headers: private))).bytes,
+      188,
+    );
+    await expectLater(
+      box.get('$root/api', post: {}, token: 'hidden'),
+      throwsA(isA<HttpException>()),
+    );
+    await expectLater(
+      box.get('$root/api', redirects: false),
+      throwsA(isA<HttpException>()),
+    );
+    await expectLater(box.get('$root/loop'), throwsFormatException);
+    expect(seen, ['same', '/sub/item', '/p/list', '/p/first.ts']);
+  });
 }

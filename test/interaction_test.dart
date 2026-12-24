@@ -43,6 +43,8 @@ class _Request extends Fake implements HttpClientRequest {
   final Uri url;
   _Request(this.url);
   @override
+  bool followRedirects = true;
+  @override
   HttpHeaders get headers => _Headers();
   @override
   Future<HttpClientResponse> close() async {

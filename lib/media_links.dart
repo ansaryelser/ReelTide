@@ -203,20 +203,25 @@ extension PlaybackLinks on Box {
       final endpoint = base.contains('{url}')
           ? base.replaceAll('{url}', encoded)
           : base + encoded;
+      var finalPage = endpoint;
       final raw = await get(
         endpoint,
+        resolved: (url) => finalPage = url,
         scope: scope,
         extra: returnedHeaders(parser['header'] ?? parser['headers']),
       );
       if (raw.trimLeft().startsWith('<')) {
-        url = pickMediaPage(raw, endpoint);
+        url = pickMediaPage(raw, finalPage);
         extra = {};
       } else {
-        unpack(jsonDecode(raw), endpoint);
+        unpack(jsonDecode(raw), finalPage);
       }
     } else if (parse && playerPage != null) {
       final page = playerPage! + Uri.encodeComponent(url);
-      url = pickMediaPage(await get(page, scope: scope), page);
+      var base = page;
+      final text = await get(page, scope: scope, resolved: (u) => base = u);
+      url = pickMediaPage(text, base);
+      extra = {};
     } else if (parse ||
         !declared &&
             RegExp(
@@ -224,7 +229,16 @@ extension PlaybackLinks on Box {
               caseSensitive: false,
             ).hasMatch(url) &&
             !mediaFile(Uri.parse(url).path)) {
-      url = pickMediaPage(await get(url, scope: scope, extra: extra), url);
+      var base = url;
+      final text = await get(
+        url,
+        scope: scope,
+        extra: extra,
+        resolved: (u) => base = u,
+      );
+      final next = pickMediaPage(text, base);
+      extra = scopedHeaders(base, next, scopedHeaders(url, base, extra));
+      url = next;
     }
     if (!web(url)) throw const FormatException('播放地址无效');
     return (

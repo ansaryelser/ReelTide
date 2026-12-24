@@ -156,14 +156,20 @@ class _Watch extends State<Watch> {
     final id = generation;
     setState(() => readingQuality = true);
     try {
+      var base = output.url;
       final playlist = await box.get(
         output.url,
+        resolved: (url) => base = url,
         extra: output.headers,
         scope: resolveScope,
         limit: 1024 * 1024,
       );
       if (!valid(id)) return;
-      final choices = hlsQualities(playlist, output.url, output.headers);
+      final choices = hlsQualities(
+        playlist,
+        base,
+        scopedHeaders(output.url, base, output.headers),
+      );
       if (choices.isEmpty) {
         toast('此列表未提供多档画质');
         return;

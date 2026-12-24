@@ -196,6 +196,7 @@ extension FeedAdapters on Box {
       scope: scope,
       post: body,
       extra: siteHeaders(site, base),
+      resolved: (url) => base = url,
     );
     scope?.check();
     final result = await _parseSitePage(

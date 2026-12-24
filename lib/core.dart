@@ -377,7 +377,7 @@ class Box {
       for (final h in maps(s['headers'])) {
         if ([uri.host, uri.authority].contains(h['host']) &&
             h['header'] is Map) {
-          (h['header'] as Map).forEach((k, v) => out[str(k)] = str(v));
+          out.addAll(requestHeaders(h['header']));
         }
       }
     }
@@ -393,33 +393,22 @@ class Box {
     Map<String, String>? extra,
     bool gzipFile = false,
     bool redirects = true,
+    void Function(String)? resolved,
     int limit = 16000000,
   }) async {
     final client = scope?.client() ?? HttpClient();
     Future<String> run() async {
-      scope?.check();
-      final req = await client.openUrl(
-        post == null ? 'GET' : 'POST',
-        Uri.parse(url),
+      final opened = await _open(
+        client,
+        url,
+        post: post,
+        token: token,
+        scope: scope,
+        extra: extra,
+        redirects: redirects,
       );
-      if (!redirects) req.followRedirects = false;
-      headers(url).forEach(req.headers.set);
-      extra?.forEach(req.headers.set);
-      if (post != null) {
-        req.headers.contentType = ContentType.json;
-        if (token != null && token.isNotEmpty) {
-          req.headers.set('Authorization', 'Bearer $token');
-        }
-        req.add(utf8.encode(jsonEncode(post)));
-      }
-      final trace = scope?.trace(post == null ? 'GET' : 'POST');
-      final res = await req.close();
-      trace?.receive(res);
-      if (res.statusCode < 200 || res.statusCode >= 300) {
-        final sub = res.listen((_) {}, onError: (_) {});
-        await sub.cancel();
-        throw HttpException('HTTP ${res.statusCode}');
-      }
+      final res = opened.response, trace = opened.trace;
+      resolved?.call(opened.uri.toString());
       if (probe) {
         final mime = res.headers.contentType?.mimeType;
         if (mime == 'text/html' || mime == 'application/json') {
@@ -534,9 +523,25 @@ class Box {
       obj['list'] = [
         for (final v in maps(obj['list']))
           if ((title(v).isNotEmpty || ids.isNotEmpty) &&
+              (v['vod_id'] is String || v['vod_id'] is num) &&
               str(v['vod_id']).isNotEmpty)
             {
-              ...v,
+              // Preserve public metadata only. Route, session and history
+              // fields are created locally, never supplied by the feed.
+              for (final entry in v.entries)
+                if ((entry.key.startsWith('vod_') ||
+                        const {
+                          'type_name',
+                          'type_id',
+                          'backdrop',
+                          'banner',
+                        }.contains(entry.key)) &&
+                    (entry.value is String ||
+                        entry.value is num ||
+                        entry.value is bool))
+                  entry.key: entry.value,
+              if (v['folder'] == true && classify(site) == SiteKind.alist)
+                'folder': true,
               'site': site,
               'vod_name': clean(title(v)),
               'vod_pic': absolute(url, v['vod_pic']),
