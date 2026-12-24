@@ -8,6 +8,7 @@ import 'package:xml/xml.dart';
 
 part 'playback.dart';
 part 'requests.dart';
+part 'tuning.dart';
 
 typedef J = Map<String, dynamic>;
 String str(dynamic v) => v?.toString().trim() ?? '';

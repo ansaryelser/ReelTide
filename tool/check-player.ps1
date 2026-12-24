@@ -10,6 +10,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'MP4 fixture failed' }
     & ffmpeg -loglevel error -y -i $mp4 -c copy -f hls -hls_time 2 -hls_list_size 0 $hls
     if ($LASTEXITCODE -ne 0) { throw 'HLS fixture failed' }
+    $offset = Join-Path $dir 'offset.mp4'
+    & ffmpeg -loglevel error -y -i $mp4 -vf 'tpad=start_duration=2:start_mode=add' -an -g 48 -c:v libx264 -movflags +faststart $offset
+    if ($LASTEXITCODE -ne 0) { throw 'Time-shifted fixture failed' }
     & $Flutter build windows --debug --target tool/playback_check.dart
     if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
     $process = Start-Process -FilePath '.\build\windows\x64\runner\Debug\ReelTide.exe' -WindowStyle Hidden -PassThru

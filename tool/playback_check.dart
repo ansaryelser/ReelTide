@@ -228,6 +228,26 @@ Future<void> main() async {
           state.started &&
           player.state.position.inSeconds >= 2,
     );
+    await player.pause();
+    box.data.addAll({'auto': false, 'align': true, 'skip': false});
+    source.add((
+      name: '延长片头',
+      episodes: [(name: 'EP01', url: '$origin/offset.mp4')],
+    ));
+    final reference = player.state.position.inMilliseconds;
+    state.switchLine(source.length - 1);
+    await until(
+      'offset stream',
+      () => state.line == source.length - 1 && state.started,
+    );
+    final delta = state.alignmentMs as int;
+    log('timeline offset $delta ms, reference $reference ms');
+    if ((delta - 2000).abs() > 180 ||
+        (player.state.position.inMilliseconds - reference - 2000).abs() > 800) {
+      fail('timeline alignment mismatch');
+    }
+    state.changeSpeed(1.75);
+    await until('rate selected', () => player.state.rate == 1.75);
     final liveKey = GlobalKey<State<Watch>>();
     runApp(
       MaterialApp(

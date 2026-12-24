@@ -14,6 +14,7 @@ import 'player_runtime.dart';
 
 part 'setup.dart';
 part 'watch.dart';
+part 'timeline.dart';
 part 'settings.dart';
 part 'cards.dart';
 part 'shell.dart';

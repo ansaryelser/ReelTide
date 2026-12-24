@@ -392,6 +392,8 @@ class _Settings extends State<Settings> {
           ),
           toggle('auto', '播放完成后自动进入下一集'),
           toggle('recover', '点播中断时重连并自动查找同一集'),
+          toggle('adaptiveSpeed', '倍速播放持续丢帧时自动降速，稳定后恢复'),
+          toggle('align', '换线时尝试按画面对齐进度（可能增加约 2 秒等待）', initial: false),
           toggle('preload', '连播时提前解析下一集地址'),
           toggle('skip', '跳过片头和片尾（片尾仅在可连播时生效）', initial: false),
           gap,

@@ -57,7 +57,29 @@ class _Watch extends State<Watch> {
   int generation = 0;
   bool ready = false, started = false, opening = false;
   int lastWritten = -1;
-  double speed = 1;
+  double speed = 1, effectiveSpeed = 1;
+  final rateSampler = _RateSampler();
+  Future<FrameSample?>? recoveryFrame;
+  int alignmentMs = 0;
+  bool adjusting = false;
+
+  Future<void> adjustRate() async {
+    if (live || box.data['adaptiveSpeed'] == false || speed <= 1) return;
+    final id = generation;
+    final requested = speed;
+    bool current() => valid(id) && active && started && speed == requested;
+    final rate = await rateSampler.poll(player, current);
+    if (!current() || rate == null) return;
+    await player.setRate(rate);
+    if (current()) setState(() => effectiveSpeed = rate);
+  }
+
+  void changeSpeed(double rate) {
+    rateSampler.reset(rate);
+    setState(() => speed = effectiveSpeed = rate);
+    player.setRate(rate);
+  }
+
   Timer? timer, openingTimer, recoveryTimer;
   late final AppLifecycleListener lifecycle;
   final subscriptions = <StreamSubscription>[];
@@ -157,6 +179,7 @@ class _Watch extends State<Watch> {
         return;
       }
       if (!player.state.playing) progress.reset();
+      unawaited(adjustRate());
       if (!live && lastPosition ~/ 5000 != lastSavedSecond) {
         lastSavedSecond = lastPosition ~/ 5000;
         save();
@@ -190,6 +213,7 @@ class _Watch extends State<Watch> {
         remember: !pinned,
       );
       setState(() {
+        recoveryFrame = null;
         started = true;
         opening = false;
         error = status = '';
@@ -318,6 +342,9 @@ class _Watch extends State<Watch> {
       resumeTarget = lastPosition ~/ 1000;
       save();
     }
+    if (!live && started && box.data['align'] == true) {
+      recoveryFrame = _Timeline.capture(player);
+    }
     final failedKey = routeId(line);
     routeMemory.failure(
       work,
@@ -335,7 +362,7 @@ class _Watch extends State<Watch> {
         ? alternate()
         : null;
     setState(() {
-      ready = started = false;
+      ready = started = adjusting = false;
       opening = next != null;
       url = '';
       status = reconnect ? '连接中断，正在重试…' : '正在寻找同一集的备用线路…';
@@ -386,6 +413,17 @@ class _Watch extends State<Watch> {
       return;
     }
     save();
+    final align =
+        !live &&
+        box.data['align'] == true &&
+        l != line &&
+        resume != null &&
+        resume > 0 &&
+        episodeKey(ep.name) == episodeKey(routes[l].episodes[i].name);
+    final reference = align
+        ? (started ? _Timeline.capture(player) : recoveryFrame)
+        : null;
+    if (!automatic) recoveryFrame = null;
     final id = ++generation;
     resolveScope?.cancel();
     final op = resolveScope = RequestScope();
@@ -406,6 +444,10 @@ class _Watch extends State<Watch> {
     setState(() {
       ready = started = finished = firstSeekDone = preloading = false;
       opening = true;
+      adjusting = false;
+      alignmentMs = 0;
+      effectiveSpeed = speed;
+      rateSampler.reset(speed);
       fromStart = restart;
       error = url = '';
       line = l;
@@ -421,6 +463,8 @@ class _Watch extends State<Watch> {
       if (valid(id) && !started) failed(PlayFailure.timeout);
     });
     try {
+      final frame = await reference;
+      if (!valid(id)) return;
       await player.stop();
       if (!valid(id)) return;
       final media = live
@@ -444,10 +488,26 @@ class _Watch extends State<Watch> {
           httpHeaders: media.headers,
           start: startAt > 0 ? Duration(seconds: startAt) : null,
         ),
+        play: frame == null,
       );
       if (!valid(id)) return;
-      setState(() => ready = true);
-      if (!live && speed != 1) await player.setRate(speed);
+      if (frame != null) {
+        setState(() {
+          adjusting = true;
+          status = '正在对齐播放进度…';
+        });
+        final delta = await _Timeline.align(player, frame, () => valid(id));
+        if (!valid(id)) return;
+        alignmentMs = delta;
+        if (delta != 0) resumeTarget = (frame.milliseconds + delta) ~/ 1000;
+        await player.play();
+        if (!valid(id)) return;
+      }
+      setState(() {
+        ready = true;
+        adjusting = false;
+      });
+      if (!live && player.state.rate != speed) await player.setRate(speed);
     } catch (e) {
       if (valid(id)) failed(playbackFailure(e));
     }
@@ -576,15 +636,14 @@ class _Watch extends State<Watch> {
       PopupMenuButton<double>(
         tooltip: '播放速度',
         initialValue: speed,
-        onSelected: (rate) {
-          player.setRate(rate);
-          setState(() => speed = rate);
-        },
+        onSelected: changeSpeed,
         itemBuilder: (_) => [
           for (final v in const [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0])
             PopupMenuItem(value: v, child: Text('$v ×')),
         ],
-        child: option('$speed ×'),
+        child: option(
+          effectiveSpeed == speed ? '$speed ×' : '$effectiveSpeed × · 自动',
+        ),
       ),
       IconButton(
         tooltip: '从头播放',
@@ -669,6 +728,7 @@ class _Watch extends State<Watch> {
                     controls: MaterialDesktopVideoControls,
                   ),
                 ),
+                if (adjusting) const ColoredBox(color: Colors.black),
                 if (opening && error.isEmpty)
                   IgnorePointer(
                     child: Center(
