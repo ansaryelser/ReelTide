@@ -487,6 +487,17 @@ class _Shell extends State<Shell> {
               ],
             ),
           ),
+          btn('片库与榜单', () async {
+            final term = await Navigator.push<String>(
+              context,
+              MaterialPageRoute(
+                builder: (_) => _RankingPage(range: range, anchor: anchor),
+              ),
+            );
+            if (!mounted) return;
+            updateLibrary();
+            if (term != null && term.isNotEmpty) submit(term);
+          }, icon: Icons.leaderboard_outlined),
           if (hist.isNotEmpty)
             TextButton.icon(
               onPressed: () => go(4, recent: true),

@@ -17,6 +17,7 @@ part 'bridge.dart';
 part 'bundles.dart';
 part 'guide.dart';
 part 'media_links.dart';
+part 'collection.dart';
 part 'comments.dart';
 part 'playback.dart';
 part 'requests.dart';
@@ -388,6 +389,7 @@ class Box {
     RequestScope? scope,
     Map<String, String>? extra,
     bool gzipFile = false,
+    bool redirects = true,
     int limit = 16000000,
   }) async {
     final client = scope?.client() ?? HttpClient();
@@ -397,6 +399,7 @@ class Box {
         post == null ? 'GET' : 'POST',
         Uri.parse(url),
       );
+      if (!redirects) req.followRedirects = false;
       headers(url).forEach(req.headers.set);
       extra?.forEach(req.headers.set);
       if (post != null) {
@@ -592,7 +595,7 @@ class Box {
       result['list'],
     ).where((e) => str(e['vod_id']) == str(item['vod_id'])).firstOrNull;
     if (full == null) throw Exception('站点未返回该影片的详情');
-    return {
+    final resultItem = <String, dynamic>{
       ...item,
       ...full,
       if (title(full).isEmpty) 'vod_name': item['vod_name'],
@@ -600,6 +603,12 @@ class Box {
       if (str(full['vod_year']).isEmpty) 'vod_year': item['vod_year'],
       if (item.containsKey('alternates')) 'alternates': item['alternates'],
     };
+    final subject = item['_subject'];
+    if (subject is J &&
+        matchSubject(subject, resultItem) != WorkMatch.confirmed) {
+      throw const FormatException('站点详情与榜单作品版本不一致');
+    }
+    return resultItem;
   }
 
   Future<ResolvedMedia> media(

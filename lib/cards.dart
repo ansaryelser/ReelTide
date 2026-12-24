@@ -21,7 +21,9 @@ String progressText(J v) {
 class PosterCard extends StatefulWidget {
   final J video;
   final VoidCallback? remove;
-  const PosterCard(this.video, {super.key, this.remove});
+  final VoidCallback? open;
+  final int? rank;
+  const PosterCard(this.video, {super.key, this.remove, this.open, this.rank});
   @override
   State<PosterCard> createState() => _PosterCard();
 }
@@ -46,7 +48,7 @@ class _PosterCard extends State<PosterCard> {
     return InkWell(
       onHover: (b) => setState(() => hover = b),
       onFocusChange: (b) => setState(() => focused = b),
-      onTap: () => detail(context, v),
+      onTap: widget.open ?? () => detail(context, v),
       borderRadius: BorderRadius.circular(11),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -108,7 +110,32 @@ class _PosterCard extends State<PosterCard> {
                         value: ratio.toDouble().clamp(0, 1),
                       ),
                     ),
-                  if (count > 1)
+                  if (widget.rank != null)
+                    Positioned(
+                      top: 8,
+                      left: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: widget.rank! <= 3
+                              ? const Color(0xffe5ba78)
+                              : const Color(0xdd132432),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: label(
+                          widget.rank.toString().padLeft(2, '0'),
+                          color: widget.rank! <= 3
+                              ? const Color(0xff312311)
+                              : Colors.white,
+                          bold: true,
+                          size: 13,
+                        ),
+                      ),
+                    )
+                  else if (count > 1)
                     Positioned(
                       left: 8,
                       top: 8,
@@ -211,11 +238,16 @@ class _PosterCard extends State<PosterCard> {
 class _VideoGrid extends StatelessWidget {
   final List<J> videos;
   final void Function(J)? remove;
-  const _VideoGrid(this.videos, {this.remove});
+  final void Function(J)? open;
+  final bool ranked;
+  const _VideoGrid(this.videos, {this.remove, this.open, this.ranked = false});
   @override
   Widget build(BuildContext context) => SliverLayoutBuilder(
     builder: (context, c) {
-      final cols = ((c.crossAxisExtent + 16) / 173).round().clamp(2, 18);
+      final compact = open != null && MediaQuery.sizeOf(context).height < 570;
+      final cols = ((c.crossAxisExtent + 16) / (compact ? 142 : 173))
+          .round()
+          .clamp(2, 18);
       final width = (c.crossAxisExtent - (cols - 1) * 16) / cols;
       return SliverGrid.builder(
         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
@@ -232,6 +264,8 @@ class _VideoGrid extends StatelessWidget {
           videos[i],
           key: ValueKey('$i-${uid(videos[i])}'),
           remove: remove == null ? null : () => remove!(videos[i]),
+          open: open == null ? null : () => open!(videos[i]),
+          rank: ranked ? i + 1 : null,
         ),
       );
     },

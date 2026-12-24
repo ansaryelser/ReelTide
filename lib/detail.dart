@@ -107,7 +107,7 @@ class _Detail extends State<Detail> {
     }
     if (!mounted || id != serial) return;
     v = {...v, if (alternatives.length > 1) 'alternates': alternatives};
-    ls = lines(v);
+    ls = error.isNotEmpty ? [] : lines(v);
     owners = List.filled(ls.length, v, growable: true);
     description = clean(v['vod_content']);
     restore();
@@ -121,7 +121,15 @@ class _Detail extends State<Detail> {
     await batch(others, (alt) async {
       if (!mounted || id != serial) return;
       try {
-        final full = await box.details(alt, force: force, scope: operation);
+        final full = await box.details(
+          {
+            ...alt,
+            if (widget.video['_subject'] is J)
+              '_subject': widget.video['_subject'],
+          },
+          force: force,
+          scope: operation,
+        );
         if (!mounted || id != serial || !compatibleWork(full, v)) return;
         final added = lines(full);
         if (added.isEmpty) return;

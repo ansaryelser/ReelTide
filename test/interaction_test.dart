@@ -46,6 +46,17 @@ class _Request extends Fake implements HttpClientRequest {
   HttpHeaders get headers => _Headers();
   @override
   Future<HttpClientResponse> close() async {
+    if (url.host == 'board.invalid') {
+      return _Response({
+        'subjects': [
+          {
+            'title': '测试剧',
+            'year': 2025,
+            'rating': {'value': 8.5},
+          },
+        ],
+      });
+    }
     final q = url.queryParameters;
     final items = [
       for (int i = 0; i < 201; i++) '第${i + 1}集\$https://test.invalid/$i.mp4',
@@ -435,6 +446,25 @@ void main() {
       expect(find.textContaining('乙站   ·'), findsOneWidget);
       await t.tap(find.byType(BackButton));
       await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+    }, _Network()),
+  );
+  testWidgets(
+    '窄窗片库排序、选择远程榜单并查找匹配来源',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      box.data['boardSource'] = 'https://board.invalid/list';
+      await app(t, width: 742, height: 480);
+      await click(t, '片库与榜单');
+      await click(t, '口碑榜');
+      expect(find.textContaining('当前筛选没有作品'), findsOneWidget);
+      await click(t, '我的榜单');
+      await t.tap(find.byType(PosterCard).first);
+      await t.pumpAndSettle();
+      expect(find.text('查找播放源'), findsOneWidget);
+      expect(find.text('查看线路'), findsNothing);
+      await click(t, '查找播放源');
+      await click(t, '查看线路');
+      expect(find.text('立即播放'), findsOneWidget);
       expect(t.takeException(), isNull);
     }, _Network()),
   );

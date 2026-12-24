@@ -26,6 +26,8 @@ part 'settings.dart';
 part 'cards.dart';
 part 'shell.dart';
 part 'discover.dart';
+part 'ranking_page.dart';
+part 'subject.dart';
 part 'query.dart';
 part 'detail.dart';
 part 'live.dart';
