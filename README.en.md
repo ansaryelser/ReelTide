@@ -7,29 +7,42 @@
   <a href="README.md">简体中文</a> · <strong>English</strong> · <a href="https://github.com/ansaryelser/ReelTide/releases/latest">Download for Windows x64</a> · <a href="CONTRIBUTING.en.md">Contribute</a> · <a href="LICENSE">MIT</a>
 </p>
 
-![ReelTide home screen with two shelves of films and series](docs/images/home.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/night.png">
+  <img src="docs/images/home.png" alt="ReelTide home with a featured series and a row of posters">
+</picture>
+
+> This page shows the `main` development build. The published v0.2.2 release predates the new interface and features below. To try them, sign in to GitHub, open the latest successful main run in [Windows CI](https://github.com/ansaryelser/ReelTide/actions/workflows/windows.yml?query=branch%3Amain) and download the portable build under **Artifacts**.
 
 ## Get started
 
-1. Extract the entire `ReelTide-Windows-x64.zip` archive into a writable folder and run `ReelTide.exe`. On first launch, follow the prompt to download and verify the playback components (about 14 MB).
-2. The interface is in Simplified Chinese. Open **设置 → 配置源** (Settings → Sources) to add a trusted TVBox JSON URL or local file. The [sample configuration](assets/public-sources.json) loads automatically and contacts third-party sites. You can disable or remove it.
-3. Press `Ctrl + K` to search. Open a grouped result to choose a provider, stream or episode. During playback, press Space to pause or `F` for full screen.
+1. Extract all of `ReelTide-Windows-x64.zip` and launch `ReelTide.exe`. Follow the first-run prompt to download and verify the playback components (about 14 MB).
+2. The UI is in Simplified Chinese. Add a trusted TVBox JSON URL or local file under **设置 → 配置源** (Settings → Sources). The [sample configuration](assets/public-sources.json) contacts third-party sites on first use. You can disable or remove it.
+3. Press `Ctrl + K` to search one site, a group or all sites. Local suggestions support pinyin and initials. During playback, press `L` for the side panel or `F` for full screen.
 
-ReelTide supports MacCMS JSON and XML feeds, basic CSS rules, and M3U and TXT live playlists. It does not run Android scraper JARs or complex website scripts.
+## In development
+
+- **On demand**　Browse episodes across sources. On interruption, the player can reconnect and look for the same episode elsewhere. Lock a stream, skip intros and credits, play the next episode, sync subtitles or load timed comments.
+- **Live TV**　Import M3U or grouped TXT playlists. View schedules, check streams and switch channels in the player. Catch-up requires provider support.
+- **Sources**　Connect XML or JSON feeds, declarative rules, remote services and authorized personal libraries. Run staged checks and export anonymized results. Subscriptions cannot launch plugin code.
+
+[Controls and usage](docs/usage.md#english) · [Source examples](docs/sources.md) · [Optional companion](docs/devices.md#english) · [Offline setup](docs/third-party.md)
 
 ## Screenshots
 
-| Cross-source search | Episode selection and resume |
+| Library and rankings | Cross-source search |
 | :---: | :---: |
-| [![Grouped search results](docs/images/search.png)](docs/images/search.png) | [![Switch providers, streams and episodes](docs/images/detail.png)](docs/images/detail.png) |
-| **Built-in player** | **Live channels and stream checks** |
-| [![Playback controls and speed selector](docs/images/player.png)](docs/images/player.png) | [![Channel groups, favorites and connectivity checks](docs/images/live.png)](docs/images/live.png) |
+| [![Browse titles by channel and score](docs/images/library.png)](docs/images/library.png) | [![Filter grouped results](docs/images/search.png)](docs/images/search.png) |
+| **Episodes and resume** | **Built-in player** |
+| [![Choose an episode and stream](docs/images/detail.png)](docs/images/detail.png) | [![Playback with the episode panel](docs/images/player.png)](docs/images/player.png) |
+| **Live channels and schedules** | **Source diagnostics** |
+| [![Channel groups and response times](docs/images/live.png)](docs/images/live.png) | [![Inspect and retry individual stages](docs/images/audit.png)](docs/images/audit.png) |
 
-These Windows screenshots use fictional titles, original artwork and a local demo video. ReelTide hosts no media. Third-party content and availability may change. Only access content you are authorized to use.
+These Windows screenshots use fictional titles, original artwork and a local demo video. ReelTide hosts no media. Only access, save or cast content you are authorized to use.
 
 ## Data and development
 
-Subscriptions, favorites and progress are stored in `data/tvbox.json` by default. The optional AI feature sends the title and synopsis only when requested. It stores the API key in plain text on your device. Back up this file before upgrading and keep it private.
+The default `data/tvbox.json` file contains history and subscriptions and may include plain-text credentials. Back it up before upgrades and keep it private. AI summaries and online subtitle or comment matching send relevant metadata on request.
 
 Install [Flutter for Windows](https://docs.flutter.dev/platform-integration/windows/setup) and the Visual Studio **Desktop development with C++** workload. Tested with Flutter 3.41.7.
 

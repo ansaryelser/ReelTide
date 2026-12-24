@@ -26,6 +26,7 @@ flutter test --no-pub --reporter expanded
 | UI or shortcuts | Before and after screenshots or steps, checks at normal size and 760 × 520, keyboard focus and back navigation |
 | Subscriptions, search or storage | Sanitized fixtures, failure cases and compatibility with old data. Prefer local stubs over live services |
 | Playback, native plugins or packaging | Windows and Flutter versions, relevant [playback or setup checks](docs/development.md), first-run and upgrade behavior |
+| Companion or rules | Use original offline fixtures, cover cancellation, revocation and timeouts, and list runtime requirements. Check `test/examples_test.dart` when changing configuration examples. |
 | Performance | Before and after measurements on the same machine with the same input and method |
 | Documentation | Verify local links and check both languages when user instructions change |
 

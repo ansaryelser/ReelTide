@@ -1,5 +1,15 @@
 # 更新记录 / Changelog
 
+## 未发布 / Unreleased
+
+- 增加浅色、深色和系统主题，更新首页、片库、个人榜单、拼音建议、分组搜索和聚合选集。
+- 按作品和集号恢复点播，增加手动锁线、可选画面对齐、连播预解析、片头片尾和倍速调节。
+- 增加播放侧栏、全屏与置顶小窗、音轨和画质选择、字幕同步、弹幕、离线文件和 DLNA 投屏。
+- 支持多仓、个人媒体库、远程服务、声明式规则，以及手动授权的独立配套工具。直播增加本地与粘贴导入、节目单、回看和静音预览。
+- 增加可取消的同步和分阶段体检，改进请求隔离、敏感信息保护和大列表筛选。便携包包含离线指南和示例。
+
+The new library and personal lists support grouped search, pinyin suggestions and episode matching across sources. Playback adds same-episode recovery, optional timeline alignment, prefetching, a collapsible panel, a floating window, subtitles, timed comments, local saving and DLNA controls. Live TV adds guide imports, catch-up and muted previews. Additional source adapters, an optional paired companion, cancellable synchronization and per-stage diagnostics are covered in the [usage guide](docs/usage.md#english).
+
 ## 0.2.2
 
 - 修复部分 Windows 环境中首次下载后解压失败的问题，支持在系统工具失败时调用已安装的 7-Zip。

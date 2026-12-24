@@ -12,7 +12,10 @@ https://aka.ms/vs/17/release/vc_redist.x64.exe
 请勿从陌生 DLL 下载站获取文件。
 
 内置示例订阅会访问第三方站点，可在「设置 → 配置源」停用或删除。
-升级前请备份 data/tvbox.json。文件可能包含订阅地址和明文 API 密钥，请勿分享。
+按 Ctrl + K 搜索，播放时按 L 打开侧栏，F 切换全屏，Esc 返回。
+操作与配置示例见 docs/usage.md 和 docs/sources.md。tools 中的配套服务为可选工具。
+插件拥有当前系统账号权限。仅在核验代码后手动启动，先阅读 docs/devices.md。
+升级前请备份 data/tvbox.json。文件可能包含订阅地址、历史和明文密钥，请勿分享。
 
 Extract the entire ZIP to a writable directory and run ReelTide.exe.
 Select 下载并继续 (Download and continue) to install the playback components
@@ -28,4 +31,8 @@ ReelTide.exe, and launch it again.
 
 The sample subscription contacts third-party sites. Disable or remove it under
 设置 → 配置源 (Settings → Sources). Back up data/tvbox.json before upgrading.
-It can contain private subscription URLs and an unencrypted API key.
+It can contain private URLs, history and plain-text credentials.
+Press Ctrl + K to search, L for the player panel, F for full screen and Esc to go back.
+See docs/usage.md for controls and docs/sources.md for examples. The companion
+in tools is optional. Plugins run with your account privileges. Read docs/devices.md
+and review all local code before starting the companion.

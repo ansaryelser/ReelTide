@@ -49,7 +49,13 @@ try {
     foreach ($file in $bridgeFiles) {
         Copy-Item -LiteralPath (Join-Path 'tool/bridge' $file) -Destination (Join-Path $tools $file)
     }
-    Copy-Item -LiteralPath 'docs/devices.md' -Destination $tools
+    # Keep relative links in the offline guides usable after extraction.
+    $guides = @('docs/usage.md','docs/sources.md','docs/devices.md',
+                'docs/images/guide.png','docs/images/drawer.png')
+    New-Item -ItemType Directory -Path (Join-Path $stage 'docs/images') -Force | Out-Null
+    foreach ($file in $guides) {
+        Copy-Item -LiteralPath $file -Destination (Join-Path $stage $file)
+    }
     $binary += 'tools/ReelTide-Bridge.exe'
     $name = 'ReelTide-Windows-x64.zip'
     if (-not $OutputDirectory) { $OutputDirectory = $project }
@@ -60,8 +66,7 @@ try {
     $zip = [System.IO.Compression.ZipFile]::OpenRead($tmp)
     try {
         $entries = $zip.Entries.FullName -replace '\\','/'
-        $required = $binary + @($bridgeFiles | ForEach-Object { "tools/$_" }) + @(
-            'tools/devices.md',
+        $required = $binary + $guides + @($bridgeFiles | ForEach-Object { "tools/$_" }) + @(
             'data/app.so','data/icudtl.dat','data/flutter_assets/assets/public-sources.json',
             'data/flutter_assets/NOTICES.Z', 'LICENSE', 'START-HERE.txt', 'third-party.md'
         )
