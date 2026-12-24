@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:typed_data' show BytesBuilder;
 import 'dart:ui' show AppExitResponse;
+import 'dart:ui' as ui show Codec, ImmutableBuffer;
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart' show PointerScrollEvent;
 import 'package:flutter/services.dart';
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart'
+    show compute, SynchronousFuture, mapEquals;
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:file_picker/file_picker.dart';
@@ -17,6 +19,7 @@ import 'core.dart';
 import 'player_runtime.dart';
 
 part 'setup.dart';
+part 'artwork.dart';
 part 'watch.dart';
 part 'downloads.dart';
 part 'cast_view.dart';
@@ -326,10 +329,8 @@ Widget poster(J v) {
   return ClipRRect(
     borderRadius: BorderRadius.circular(8),
     child: web(url)
-        ? Image.network(
-            url,
-            headers: box.headers(url),
-            cacheWidth: 360,
+        ? Image(
+            image: _art(url, 360, item: v),
             fit: BoxFit.cover,
             errorBuilder: (_, _, _) => placeholder,
             frameBuilder: (_, child, frame, _) =>

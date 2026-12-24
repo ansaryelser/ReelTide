@@ -149,6 +149,33 @@ extension _HttpReads on Box {
 /// Only a bounded sample is read. An HLS manifest alone is never evidence of
 /// media data. Decode readiness is measured separately by the player.
 extension StreamChecks on Box {
+  Future<Uint8List> artwork(String url, Map<String, String> headers) async {
+    final client = HttpClient();
+    Future<Uint8List> read() async {
+      final opened = await _open(client, url, extra: headers);
+      const limit = 12 * 1024 * 1024;
+      final bytes = BytesBuilder(copy: false);
+      final res = opened.response;
+      if (res.contentLength > limit) throw const FormatException('图片过大');
+      await for (final chunk in res) {
+        if (bytes.length + chunk.length > limit) {
+          throw const FormatException('图片过大');
+        }
+        bytes.add(chunk);
+      }
+      if (bytes.isEmpty) throw const FormatException('图片内容为空');
+      return bytes.takeBytes();
+    }
+
+    try {
+      return await read().timeout(
+        Duration(seconds: number(data['timeout'], 15)),
+      );
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   Future<MediaProbe> probeMedia(
     ResolvedMedia media, {
     RequestScope? scope,

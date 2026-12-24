@@ -40,12 +40,10 @@ class _Atmosphere extends StatelessWidget {
       children: [
         ColoredBox(color: base),
         if (web(url))
-          Image.network(
-            url,
-            headers: box.headers(url),
+          Image(
+            image: _art(url, wide.isEmpty ? 12 : 1440, item: item),
             fit: BoxFit.cover,
             alignment: Alignment.centerRight,
-            cacheWidth: wide.isEmpty ? 12 : 1440,
             filterQuality: FilterQuality.medium,
             errorBuilder: (_, _, _) => const SizedBox.shrink(),
           ),

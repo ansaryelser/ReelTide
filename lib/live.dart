@@ -332,13 +332,12 @@ class _Live extends State<Live> {
                             cacheWidth: 360,
                           )
                         : web(item.logo)
-                        ? Image.network(
-                            item.logo,
-                            headers: {
-                              ...box.headers(item.logo),
-                              ...item.headersFor(item.logo),
-                            },
-                            cacheWidth: 225,
+                        ? Image(
+                            image: _art(
+                              item.logo,
+                              225,
+                              extra: item.headersFor(item.logo),
+                            ),
                             fit: BoxFit.contain,
                             errorBuilder: (_, _, _) =>
                                 Icon(Icons.live_tv_outlined, color: grey),

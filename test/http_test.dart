@@ -196,6 +196,8 @@ void main() {
       } else if (r.uri.path == '/here') {
         if (r.headers.value('x-token') == 'local') seen.add('same');
         await r.response.redirect(Uri.parse('$other/sub/item'));
+      } else if (r.uri.path == '/logo' && r.headers.value('cookie') == 'v=1') {
+        await r.response.redirect(Uri.parse('$other/logo.png'));
       } else if (r.uri.path == '/start') {
         await r.response.redirect(Uri.parse('$other/p/list'));
       } else {
@@ -207,7 +209,9 @@ void main() {
       for (final name in ['authorization', 'cookie', 'x-token', 'referer']) {
         if (r.headers.value(name) != null) seen.add('leaked $name');
       }
-      if (r.uri.path == '/p/list') {
+      if (r.uri.path == '/logo.png') {
+        r.response.add([9, 8, 7]);
+      } else if (r.uri.path == '/p/list') {
         r.response.write('#EXTM3U\n#EXTINF:1,\nfirst.ts');
       } else if (r.uri.path == '/p/first.ts') {
         r.response.headers.contentType = ContentType('video', 'mp2t');
@@ -262,6 +266,7 @@ void main() {
       throwsA(isA<HttpException>()),
     );
     await expectLater(box.get('$root/loop'), throwsFormatException);
-    expect(seen, ['same', '/sub/item', '/p/list', '/p/first.ts']);
+    expect(await box.artwork('$root/logo', private), [9, 8, 7]);
+    expect(seen, ['same', '/sub/item', '/p/list', '/p/first.ts', '/logo.png']);
   });
 }
