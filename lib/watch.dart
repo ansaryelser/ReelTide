@@ -7,6 +7,7 @@ class Watch extends StatefulWidget {
   final ValueNotifier<int>? updates;
   final int line, index;
   final String? channel;
+  final LiveTuner? tuner;
   final bool pinned;
   const Watch({
     super.key,
@@ -17,6 +18,7 @@ class Watch extends StatefulWidget {
     this.line = 0,
     this.index = 0,
     this.channel,
+    this.tuner,
     this.pinned = false,
   });
   @override
@@ -30,12 +32,30 @@ class _Watch extends State<Watch> {
   late final controller = VideoController(player);
   late int line = widget.line, index = widget.index;
   late bool pinned = widget.pinned;
-  List<Line> get routes => widget.lines;
+  late List<Line> routes = widget.lines;
+  LiveTuner? get tuner => widget.tuner;
+  String get channelName => tuner?.name ?? widget.channel ?? '直播';
+  void tune(Broadcast channel, {Programme? programme}) {
+    final unit = tuner;
+    if (unit == null) return;
+    final target = unit.tune(channel, programme: programme);
+    if (target == null) {
+      toast('没有可用的回看地址');
+      return;
+    }
+    pinned = false;
+    routes = target.lines;
+    open(target.index, 0);
+  }
+
   Line get current => routes[line];
   Episode get ep => current.episodes[index];
   bool get live => widget.video == null;
+  bool get onAir => live && tuner?.replay == null;
   J? origin(int l) => widget.origins?[l] ?? widget.video;
-  String get work => live ? 'live:${widget.channel}' : workKey(widget.video!);
+  String get work => live
+      ? 'live:${tuner?.current.key ?? widget.channel}'
+      : workKey(widget.video!);
   String routeId(int l) =>
       live ? jsonEncode([work, l]) : routeKey(origin(l), routes[l]);
   String routeLabel(int l) {
@@ -133,6 +153,10 @@ class _Watch extends State<Watch> {
     subscriptions.add(
       player.stream.completed.listen((done) {
         if (!done || !active) return;
+        if (started && live && tuner?.replay != null) {
+          tune(tuner!.current);
+          return;
+        }
         final remaining = player.state.duration.inMilliseconds - lastPosition;
         if (!started || live || remaining > 3000) {
           failed(PlayFailure.stalled);
@@ -475,7 +499,13 @@ class _Watch extends State<Watch> {
       await player.stop();
       if (!valid(id)) return;
       final media = live
-          ? (url: item.url, headers: box.headers(item.url))
+          ? (
+              url: item.url,
+              headers: {
+                ...box.headers(item.url),
+                ...?tuner?.current.headers[item.url],
+              },
+            )
           : !automatic &&
                 cached != null &&
                 cached.matches((line: l, index: i), item.url, DateTime.now())

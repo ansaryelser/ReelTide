@@ -12,9 +12,8 @@ class _PlayerView extends StatefulWidget {
 class _PlayerViewState extends State<_PlayerView> {
   _Watch get s => widget.playback;
   Player get player => s.player;
-  String get heading => s.live
-      ? s.widget.channel ?? '直播'
-      : '${title(s.widget.video!)}   ·   ${s.ep.name}';
+  String get heading =>
+      s.live ? s.channelName : '${title(s.widget.video!)}   ·   ${s.ep.name}';
   static const window = MethodChannel('reeltide/window');
   _Mode mode = _Mode.normal;
   bool get full => mode == _Mode.fullscreen;
@@ -272,7 +271,7 @@ class _PlayerViewState extends State<_PlayerView> {
   }
 
   void seek(double time) {
-    if (s.live || !s.ready) return;
+    if (s.onAir || !s.ready) return;
     final total = player.state.duration.inMilliseconds;
     if (total <= 0) return;
     final target = Duration(milliseconds: time.round().clamp(0, total - 1));
@@ -291,6 +290,8 @@ class _PlayerViewState extends State<_PlayerView> {
   void skip(int delta) {
     if (!s.live) {
       s.navigate(delta);
+    } else if (s.tuner != null) {
+      s.tune(s.tuner!.adjacent(delta));
     }
   }
 
@@ -412,7 +413,7 @@ class _PlayerViewState extends State<_PlayerView> {
           window.invokeMethod<void>('moveMini');
           return;
         }
-        if (s.live || !s.ready) return;
+        if (s.onAir || !s.ready) return;
         dragFrom = player.state.position.inMilliseconds.toDouble();
         dragPixels = 0;
       },
@@ -644,7 +645,7 @@ class _PlayerViewState extends State<_PlayerView> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (!s.live) progress(width),
+          if (!s.onAir) progress(width),
           Row(
             children: [
               icon(
@@ -662,7 +663,8 @@ class _PlayerViewState extends State<_PlayerView> {
                     '下一集  N',
                     s.adjacent(1) == null ? null : () => skip(1),
                   ),
-                if (s.live) label('直播', color: Colors.white, bold: true),
+                if (s.live)
+                  label(s.onAir ? '直播' : '回看', color: Colors.white, bold: true),
               ],
               StreamBuilder<double>(
                 stream: player.stream.volume,
@@ -969,7 +971,9 @@ class _PlayerViewState extends State<_PlayerView> {
     focus.requestFocus();
   }
 
-  Widget livePanel() => routePanel();
+  Widget livePanel() => s.tuner == null
+      ? routePanel()
+      : _ChannelPanel(s, () => overlay ? closeOverlay() : focus.requestFocus());
   Widget routePanel() => ListView(
     padding: const EdgeInsets.fromLTRB(8, 6, 8, 18),
     children: [

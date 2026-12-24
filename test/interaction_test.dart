@@ -257,6 +257,49 @@ void main() {
     }, _Network()),
   );
   testWidgets(
+    '粘贴直播列表并通过本地节目单显示当前与下一节目',
+    (t) => HttpOverrides.runWithHttpOverrides(() async {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final guide = File('${dir.path}/guide.json')
+        ..writeAsStringSync(
+          jsonEncode({
+            '海岸频道': [
+              {'title': '沿岸日出', 'start': now - 60000, 'end': now + 900000},
+              {'title': '小镇故事', 'start': now + 900000, 'end': now + 990000},
+            ],
+          }),
+        );
+      await app(t, width: 760, height: 520);
+      await t.tap(find.byIcon(Icons.live_tv_outlined).first);
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('管理直播列表'));
+      await t.pumpAndSettle();
+      await click(t, '粘贴文本');
+      await t.enterText(
+        find.widgetWithText(TextField, 'M3U / 分组 TXT 内容'),
+        '自定义,#genre#\n海岸频道,https://example.test/feed.m3u8',
+      );
+      await t.enterText(
+        find.widgetWithText(TextField, '节目单网址或文件（选填，支持 XMLTV / JSON）'),
+        guide.path,
+      );
+      await click(t, '添加列表');
+      await click(t, '完成');
+      await click(t, '自定义');
+      for (var i = 0; i < 50 && find.text('沿岸日出').evaluate().isEmpty; i++) {
+        // A real file stream needs multiple OS turns and fake-clock flushes.
+        await t.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await t.pumpAndSettle();
+      }
+      expect(find.text('海岸频道'), findsOneWidget);
+      expect(find.text('沿岸日出'), findsOneWidget);
+      expect(find.textContaining('小镇故事'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    }, _Network()),
+  );
+  testWidgets(
     '直播内嵌列表、收藏与筛选',
     (t) => HttpOverrides.runWithHttpOverrides(() async {
       await app(t);

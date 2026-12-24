@@ -310,12 +310,29 @@ Future<void> main() async {
     }
     state.changeSpeed(1.75);
     await until('rate selected', () => player.state.rate == 1.75);
+    final sample = await decodeProbe(
+      (url: '$origin/test.mp4', headers: {}),
+      scope: RequestScope(),
+      preview: true,
+    );
+    if (sample.width != 320 ||
+        sample.preview == null ||
+        sample.preview!.isEmpty) {
+      fail('empty preview');
+    }
+    log('OK muted preview ${sample.width}x${sample.height}');
+    final dirLive = readPlaylist(
+      '频道, $origin/404.m3u8#$origin/vod.m3u8\n备用,$origin/test.mp4',
+    );
+    final stations = dirLive.stations.values.toList();
+    final tuner = LiveTuner(stations, stations.first, dirLive, {}, {});
     final liveKey = GlobalKey<State<Watch>>();
     runApp(
       MaterialApp(
         home: Watch(
           key: liveKey,
           channel: '故障转移回归',
+          tuner: tuner,
           lines: [
             (name: '无效线路', episodes: [(name: '频道', url: '$origin/404.m3u8')]),
             (name: '备用线路', episodes: [(name: '频道', url: '$origin/vod.m3u8')]),
@@ -336,6 +353,17 @@ Future<void> main() async {
         .timeout(const Duration(seconds: 5));
     if (stream.state.width == null) fail('live video has no width');
     log('OK live output ${stream.state.width} x ${stream.state.height}');
+    live.tune(stations.last);
+    await until(
+      'change channel',
+      () => live.started && live.channelName == '备用' && live.line == 0,
+    );
+    live.viewKey.currentState.skip(-1);
+    await until(
+      'previous channel',
+      () => live.started && live.channelName == '频道' && live.line == 1,
+      seconds: 17,
+    );
     log('PASS');
     await server.close(force: true);
     exit(0);

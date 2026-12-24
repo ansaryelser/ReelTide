@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data' show BytesBuilder;
 import 'dart:ui' show AppExitResponse;
 import 'dart:convert';
 import 'dart:io';
@@ -28,6 +29,9 @@ part 'discover.dart';
 part 'query.dart';
 part 'detail.dart';
 part 'live.dart';
+part 'decode_probe.dart';
+part 'live_import.dart';
+part 'channel_panel.dart';
 part 'sites.dart';
 
 final box = Box();

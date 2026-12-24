@@ -7,6 +7,8 @@ import 'package:html/parser.dart' as html;
 import 'package:xml/xml.dart';
 import 'package:lpinyin/lpinyin.dart';
 
+part 'broadcast.dart';
+part 'guide.dart';
 part 'comments.dart';
 part 'playback.dart';
 part 'requests.dart';
@@ -334,6 +336,8 @@ class Box {
     String? token,
     RequestScope? scope,
     Map<String, String>? extra,
+    bool gzipFile = false,
+    int limit = 16000000,
   }) async {
     final client = scope?.client() ?? HttpClient();
     Future<String> run() async {
@@ -376,9 +380,17 @@ class Box {
         return '正常';
       }
       final bytes = BytesBuilder(copy: false);
-      await for (final chunk in res) {
+      final body =
+          gzipFile &&
+              res.compressionState !=
+                  HttpClientResponseCompressionState.decompressed
+          ? gzip.decoder.bind(res)
+          : res;
+      await for (final chunk in body) {
         bytes.add(chunk);
-        if (bytes.length > 16000000) throw Exception('响应超过 16 MB');
+        if (bytes.length > limit) {
+          throw Exception('响应超过 ${limit ~/ 1000000} MB');
+        }
       }
       return utf8.decode(bytes.takeBytes(), allowMalformed: true);
     }
@@ -554,30 +566,7 @@ class Box {
     return (url: url, headers: headers(url));
   }
 
-  Future<Channels> channels(J source) async {
-    final result = <String, Map<String, List<String>>>{};
-    for (final channel in maps(source['channels'])) {
-      final group = str(channel['group']).isEmpty
-          ? str(source['name'])
-          : str(channel['group']);
-      final name = str(channel['name']);
-      if (name.isEmpty) continue;
-      final input = channel['urls'] ?? channel['url'];
-      final urls = input is List ? input.map(str) : [str(input)];
-      for (final u in urls) {
-        if (web(u)) parseLive('$group,#genre#\n$name,$u', result);
-      }
-    }
-    if (web(str(source['url']))) {
-      try {
-        parseLive(await get(source['url']), result);
-      } catch (_) {
-        if (result.isEmpty) rethrow;
-      }
-    }
-    if (result.isEmpty) throw const FormatException('未找到可用频道');
-    return result;
-  }
+  Future<Channels> channels(J source) async => (await broadcast(source)).groups;
 
   Future<String> resolve(String url, J? parser, {RequestScope? scope}) async {
     if (!web(url)) throw Exception('仅支持 HTTP(S) 地址');
@@ -902,46 +891,9 @@ List<Line> lines(J v) {
 
 typedef Channels = Map<String, Map<String, List<String>>>;
 void parseLive(String raw, Channels out) {
-  String group = '其他', name = '';
-  for (final row in const LineSplitter().convert(raw)) {
-    final s = row.trim();
-    if (s.toUpperCase().startsWith('#EXTGRP:')) {
-      group = s.substring(8).trim();
-      continue;
-    }
-    if (s.toUpperCase().startsWith('#EXTINF')) {
-      final attrs = RegExp(
-        r'''([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')''',
-        caseSensitive: false,
-      ).allMatches(s);
-      final tags = {
-        for (final m in attrs) m[1]!.toLowerCase(): (m[2] ?? m[3]!).trim(),
-      };
-      group = (tags['group-title'] ?? '').isEmpty ? '其他' : tags['group-title']!;
-      final split = s.indexOf(',', attrs.isEmpty ? 0 : attrs.last.end);
-      name = split < 0 ? '' : s.substring(split + 1).trim();
-      if (name.isEmpty) name = tags['tvg-name'] ?? '';
-      continue;
-    }
-    if (s.startsWith('#') || s.isEmpty) continue;
-    var link = s;
-    if (!web(s) && s.contains(',')) {
-      name = s.split(',').first.trim();
-      link = s.substring(s.indexOf(',') + 1).trim();
-      if (link.contains('#genre#')) {
-        group = name;
-        name = '';
-        continue;
-      }
-    }
-    if (name.isEmpty) continue;
-    for (final u in link.split('#')) {
-      final url = u.split(r'$').first.trim();
-      if (!web(url)) continue;
-      final urls = ((out[group] ??= {})[name] ??= []);
-      if (!urls.contains(url)) urls.add(url);
-    }
-    name = '';
+  for (final item in readPlaylist(raw).stations.values) {
+    final group = out[item.group] ??= {};
+    group[item.name] = {...?group[item.name], ...item.urls}.toList();
   }
 }
 

@@ -1,7 +1,5 @@
 part of 'main.dart';
 
-typedef _Station = ({String group, String name, List<String> urls});
-
 class Live extends StatefulWidget {
   const Live({super.key});
   @override
@@ -10,21 +8,31 @@ class Live extends StatefulWidget {
 
 class _Live extends State<Live> {
   Channels groups = {};
-  List<_Station> all = [];
-  final health = <String, bool>{};
+  LiveDirectory directory = LiveDirectory();
+  List<Broadcast> all = [];
+  final health = <String, bool>{}, latency = <String, int>{};
+  final previews = <String, Uint8List>{};
+  RequestScope? loading, checkingRun;
   final search = TextEditingController();
   final gridScroll = ScrollController();
   String group = '', filter = '', error = '', checkingGroup = '';
-  bool busy = false, checking = false, hideDead = false, onlyStars = false;
+  bool busy = false,
+      checking = false,
+      hideDead = false,
+      onlyStars = false,
+      images = false;
   int version = 0, checked = 0, count = 0;
-  Timer? refreshTimer;
+  Timer? refreshTimer, guideTimer;
   Set<String> get stars => (box.data['channels'] is List
       ? (box.data['channels'] as List).whereType<String>().toSet()
       : <String>{});
-  String stationId(_Station item) => jsonEncode([item.group, item.name]);
+  String stationId(Broadcast item) => item.key;
   @override
   void initState() {
     super.initState();
+    guideTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted && !directory.guide.empty) setState(() {});
+    });
     load();
   }
 
@@ -32,15 +40,33 @@ class _Live extends State<Live> {
   void dispose() {
     version++;
     refreshTimer?.cancel();
+    guideTimer?.cancel();
+    loading?.cancel();
+    checkingRun?.cancel();
     search.dispose();
     gridScroll.dispose();
     super.dispose();
   }
 
+  Future<void> manage() async {
+    final before = jsonEncode(box.data['liveLists']);
+    await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const _LiveImport(),
+    );
+    if (!mounted || before == jsonEncode(box.data['liveLists'])) return;
+    await load();
+  }
+
   Future<void> load() async {
+    loading?.cancel();
+    checkingRun?.cancel();
+    final scope = loading = RequestScope();
     final run = ++version;
-    final entries = [for (final s in box.active) ...maps(s['lives'])];
-    final merged = <String, Map<String, List<String>>>{};
+    final lists = maps(box.data['liveLists']);
+    final entries = [...lists, for (final s in box.active) ...maps(s['lives'])];
+    final merged = LiveDirectory();
     final failures = <String>[];
     setState(() {
       busy = true;
@@ -48,78 +74,143 @@ class _Live extends State<Live> {
       checked = count = 0;
       error = '';
       health.clear();
+      latency.clear();
+      previews.clear();
     });
-    final chunks = List<Channels?>.filled(entries.length, null);
+    final chunks = List<LiveDirectory?>.filled(entries.length, null);
     await batch(entries.indexed, (e) async {
-      if (run != version || !mounted) return;
+      if (scope.cancelled || !mounted) return;
       try {
-        chunks[e.$1] = await box.channels(e.$2);
+        chunks[e.$1] = await box.broadcast(
+          e.$2,
+          scope: scope,
+          userFile: e.$1 < lists.length,
+        );
       } catch (err) {
         failures.add('${e.$2["name"] ?? "直播源"} · ${friendly(err)}');
       }
     });
     if (!mounted || run != version) return;
-    for (final chunk in chunks.whereType<Channels>()) {
-      for (final g in chunk.entries) {
-        final channels = merged[g.key] ??= {};
-        for (final c in g.value.entries) {
-          channels[c.key] = {...?channels[c.key], ...c.value}.toList();
-        }
-      }
+    for (final chunk in chunks.whereType<LiveDirectory>()) {
+      merged.merge(chunk);
     }
     setState(() {
       busy = false;
       error = failures.join('\n');
-      if (merged.isNotEmpty || failures.isEmpty) {
-        groups = merged;
-        all = [
-          for (final g in groups.entries)
-            for (final c in g.value.entries)
-              (group: g.key, name: c.key, urls: c.value),
-        ];
+      if (merged.stations.isNotEmpty || failures.isEmpty) {
+        directory = merged;
+        groups = merged.groups;
+        all = merged.stations.values.toList();
       }
       if (!groups.containsKey(group)) group = groups.keys.firstOrNull ?? '';
+    });
+    final schedules = <String>{
+      ...merged.schedules.where((s) => !s.contains('{')),
+      for (final source in lists)
+        if (str(source['epg']).isNotEmpty && !web(str(source['epg'])))
+          str(source['epg']),
+    };
+    await batch(schedules, (url) async {
+      if (!mounted || scope.cancelled) return;
+      try {
+        final parsed = await _readGuide(url, scope, local: !web(url));
+        if (mounted && !scope.cancelled) {
+          setState(() => merged.guide.merge(parsed));
+        }
+      } catch (_) {
+        if (mounted && !scope.cancelled && merged.guide.empty) {
+          setState(() => error = [...failures, '部分节目单未能加载，直播仍可使用'].join('\n'));
+        }
+      }
     });
   }
 
   void cancel() {
     version++;
+    checkingRun?.cancel();
     refreshTimer?.cancel();
     setState(() => checking = false);
   }
 
   Future<void> check() async {
+    if (checking || group.isEmpty) return;
     final id = ++version;
-    final urls = groups[group]!.values.expand((u) => u).toSet();
+    final scope = checkingRun = RequestScope();
+    final entries = <String, Broadcast>{
+      for (final b in all.where((b) => b.group == group))
+        for (final u in b.urls) u: b,
+    };
     setState(() {
       checking = true;
       checkingGroup = group;
       checked = 0;
-      count = urls.length;
+      count = entries.length;
     });
-    await batch(urls, (u) async {
-      if (!mounted || id != version) return;
-      bool ok;
+    bool active() => mounted && id == version && !scope.cancelled;
+    await batch(entries.entries, (e) async {
+      if (!active()) return;
+      final u = e.key;
       try {
-        await box.get(u, probe: true);
-        ok = true;
+        final sample = await box.probeMedia((
+          url: u,
+          headers: e.value.headers[u] ?? {},
+        ), scope: scope);
+        if (!active()) return;
+        health[u] = true;
+        latency[u] = sample.elapsed;
       } catch (_) {
-        ok = false;
+        if (!active()) return;
+        health[u] = false;
+        latency.remove(u);
       }
-      if (!mounted || id != version) return;
-      health[u] = ok;
       checked++;
       if (refreshTimer?.isActive != true) {
-        refreshTimer = Timer(const Duration(milliseconds: 200), () {
-          if (mounted && id == version) setState(() {});
+        refreshTimer = Timer(const Duration(milliseconds: 180), () {
+          if (active()) setState(() {});
         });
       }
     });
+    if (!active()) return;
+    refreshTimer?.cancel();
+    setState(() => checking = false);
+    final available = entries.keys.where((u) => health[u] == true).length;
+    toast('$checkingGroup · $available / $count 条线路有媒体响应');
+  }
+
+  Future<void> preview() async {
+    if (checking || group.isEmpty) return;
+    final id = ++version;
+    final scope = checkingRun = RequestScope();
+    final sample = all.where((item) => item.group == group).take(18);
+    setState(() {
+      images = true;
+      checking = true;
+      checked = 0;
+      count = sample.length;
+      previews.clear();
+    });
+    for (final item in sample) {
+      if (!mounted || id != version) return;
+      final u = item.urls[item.preferred(latency, health)];
+      try {
+        final frame = await decodeProbe(
+          (url: u, headers: {...box.headers(u), ...?item.headers[u]}),
+          scope: scope,
+          preview: true,
+          limit: const Duration(seconds: 6),
+        );
+        if (!mounted || id != version) return;
+        if (frame.preview != null && frame.preview!.length < 1800000) {
+          previews[item.key] = frame.preview!;
+        }
+      } catch (_) {
+        /* A failed preview does not invalidate a previously responsive stream. */
+      }
+      if (mounted && id == version) setState(() => checked++);
+    }
     if (mounted && id == version) {
-      refreshTimer?.cancel();
       setState(() => checking = false);
-      final available = urls.where((u) => health[u] == true).length;
-      toast('$checkingGroup · $available / $count 条线路有响应');
+      toast('已取得 ${previews.length} / $count 个频道的画面');
     }
   }
 
@@ -137,7 +228,7 @@ class _Live extends State<Live> {
     });
   }
 
-  void star(_Station item) {
+  void star(Broadcast item) {
     final id = stationId(item), set = stars;
     if (!set.add(id)) set.remove(id);
     setState(() {
@@ -146,19 +237,17 @@ class _Live extends State<Live> {
     });
   }
 
-  void play(_Station item) {
-    final urls = item.urls;
-    final preferred = urls.indexWhere((u) => health[u] == true);
+  void play(Broadcast item) {
+    if (checking) cancel();
+    final tuner = LiveTuner(all, item, directory, latency, health);
     Navigator.push(
       context,
       MaterialPageRoute(
         builder: (_) => Watch(
           channel: item.name,
-          line: preferred < 0 ? 0 : preferred,
-          lines: [
-            for (final (i, u) in urls.indexed)
-              (name: '线路 ${i + 1}', episodes: [(name: item.name, url: u)]),
-          ],
+          line: item.preferred(latency, health),
+          lines: item.lines,
+          tuner: tuner,
         ),
       ),
     );
@@ -201,7 +290,10 @@ class _Live extends State<Live> {
       ),
     ),
   );
-  Widget station(_Station item, bool favorite) {
+  Widget station(Broadcast item, bool favorite) {
+    final current = directory.guide.upcoming(item.lookup, id: item.id);
+    final preview = previews[item.key];
+    final fastest = latency[item.urls[item.preferred(latency, health)]];
     final ok = item.urls.where((u) => health[u] == true).length;
     final dead = item.urls.every((u) => health[u] == false);
     final color = ok > 0
@@ -219,52 +311,107 @@ class _Live extends State<Live> {
         onTap: () => play(item),
         borderRadius: BorderRadius.circular(10),
         hoverColor: pale,
-        child: Padding(
-          padding: const EdgeInsets.only(left: 12, right: 4),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
+        child: Column(
+          children: [
+            if (images)
+              SizedBox(
+                height: 102,
+                width: double.infinity,
+                child: ClipRRect(
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(10),
+                  ),
+                  child: ColoredBox(
+                    color: subtle,
+                    child: preview != null
+                        ? Image.memory(
+                            preview,
+                            fit: BoxFit.cover,
+                            cacheWidth: 360,
+                          )
+                        : web(item.logo)
+                        ? Image.network(
+                            item.logo,
+                            cacheWidth: 225,
+                            fit: BoxFit.contain,
+                            errorBuilder: (_, _, _) =>
+                                Icon(Icons.live_tv_outlined, color: grey),
+                          )
+                        : Icon(Icons.live_tv_outlined, color: grey),
+                  ),
+                ),
+              ),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(left: 12, right: 4),
+                child: Row(
                   children: [
-                    Tooltip(
-                      message: item.name,
-                      child: label(item.name, bold: true, max: 1, size: 14),
-                    ),
-                    const SizedBox(height: 4),
-                    Row(
-                      children: [
-                        Icon(Icons.circle, size: 8, color: color),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: label(
-                            dead
-                                ? '暂未响应'
-                                : ok > 0
-                                ? '$ok / ${item.urls.length} 条有响应'
-                                : '${item.group} · ${item.urls.length} 线',
-                            color: grey,
-                            size: 12,
-                            max: 1,
+                    Expanded(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Tooltip(
+                            message: item.name,
+                            child: label(
+                              item.name,
+                              bold: true,
+                              max: 1,
+                              size: 14,
+                            ),
                           ),
-                        ),
-                      ],
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              Icon(Icons.circle, size: 8, color: color),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: label(
+                                  dead
+                                      ? '暂未响应'
+                                      : ok > 0
+                                      ? '$ok / ${item.urls.length} 线 · ${fastest ?? 0} ms'
+                                      : '${item.group} · ${item.urls.length} 线',
+                                  color: grey,
+                                  size: 12,
+                                  max: 1,
+                                ),
+                              ),
+                            ],
+                          ),
+                          if (current.now != null)
+                            label(
+                              current.now!.title,
+                              max: 1,
+                              size: 12,
+                              color: blue,
+                            ),
+                          if (current.next != null)
+                            label(
+                              '${timeOf(current.next!.start)} · ${current.next!.title}',
+                              max: 1,
+                              size: 11,
+                              color: grey,
+                            ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: favorite ? '取消频道收藏' : '收藏频道',
+                      onPressed: () => star(item),
+                      icon: Icon(
+                        favorite
+                            ? Icons.star_rounded
+                            : Icons.star_border_rounded,
+                        size: 19,
+                        color: favorite ? Colors.orange : grey,
+                      ),
                     ),
                   ],
                 ),
               ),
-              IconButton(
-                tooltip: favorite ? '取消频道收藏' : '收藏频道',
-                onPressed: () => star(item),
-                icon: Icon(
-                  favorite ? Icons.star_rounded : Icons.star_border_rounded,
-                  size: 19,
-                  color: favorite ? Colors.orange : grey,
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -277,7 +424,7 @@ class _Live extends State<Live> {
     final visible = all.where((e) {
       if (onlyStars && !favorites.contains(stationId(e))) return false;
       if (filter.isEmpty && !onlyStars && e.group != group) return false;
-      if (filter.isNotEmpty && !e.name.toLowerCase().contains(filter)) {
+      if (filter.isNotEmpty && !titleIndex.matches(e.name, filter)) {
         return false;
       }
       return !hideDead || !e.urls.every((u) => health[u] == false);
@@ -302,6 +449,33 @@ class _Live extends State<Live> {
                   ],
                 ),
               ),
+              IconButton(
+                tooltip: '管理直播列表',
+                onPressed: busy || checking ? null : manage,
+                icon: const Icon(Icons.playlist_add_rounded),
+              ),
+              if (!checking && group.isNotEmpty && !onlyStars && filter.isEmpty)
+                PopupMenuButton<String>(
+                  tooltip: '频道预览',
+                  icon: const Icon(Icons.image_outlined),
+                  onSelected: (v) {
+                    if (v == 'preview') {
+                      preview();
+                    } else {
+                      setState(() => images = !images);
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    PopupMenuItem(
+                      value: 'toggle',
+                      child: Text(images ? '隐藏预览' : '显示台标与预览'),
+                    ),
+                    const PopupMenuItem(
+                      value: 'preview',
+                      child: Text('静音截取本组前 18 个频道的画面'),
+                    ),
+                  ],
+                ),
               if (checking)
                 btn(
                   '停止检测  $checked / $count',
@@ -338,7 +512,18 @@ class _Live extends State<Live> {
             gap,
           ],
           if (groups.isEmpty)
-            Expanded(child: busy ? waiting() : empty('暂无直播频道，请检查订阅', load))
+            Expanded(
+              child: busy
+                  ? waiting()
+                  : Center(
+                      child: btn(
+                        '添加直播列表',
+                        manage,
+                        primary: true,
+                        icon: Icons.add,
+                      ),
+                    ),
+            )
           else
             Expanded(
               child: Row(
@@ -432,9 +617,11 @@ class _Live extends State<Live> {
                               : GridView.builder(
                                   controller: gridScroll,
                                   gridDelegate:
-                                      const SliverGridDelegateWithMaxCrossAxisExtent(
-                                        maxCrossAxisExtent: 210,
-                                        mainAxisExtent: 76,
+                                      SliverGridDelegateWithMaxCrossAxisExtent(
+                                        maxCrossAxisExtent: images ? 260 : 222,
+                                        mainAxisExtent:
+                                            (images ? 102.0 : 0) +
+                                            (directory.guide.empty ? 76 : 104),
                                         crossAxisSpacing: 10,
                                         mainAxisSpacing: 10,
                                       ),
