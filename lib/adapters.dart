@@ -9,6 +9,7 @@ enum SiteKind {
   app('AppYs 接口'),
   rules('声明式规则'),
   script('脚本 / Spider'),
+  paired('已配对服务'),
   unknown('未识别');
 
   final String label;
@@ -16,6 +17,7 @@ enum SiteKind {
 }
 
 SiteKind classify(J site) {
+  if (site['_paired'] is _PairId) return SiteKind.paired;
   final api = str(site['api']).toLowerCase(),
       kind = str(site['adapter'] ?? site['type']).toLowerCase();
   if (kind == 'alist' || api.startsWith('csp_alist')) return SiteKind.alist;
@@ -68,6 +70,8 @@ String siteBase(J site) {
 
 String? siteIssue(J site) {
   switch (classify(site)) {
+    case SiteKind.paired:
+      return null;
     case SiteKind.script:
       return '需要绑定已授权的执行服务，订阅中的代码不会自动运行';
     case SiteKind.unknown:
@@ -145,6 +149,7 @@ extension FeedAdapters on Box {
     if (issue != null) throw FormatException(issue);
     final api = siteBase(site), kind = classify(site);
     final ext = siteOptions(site);
+    if (kind == SiteKind.paired) return _deviceFeed(site, req, scope);
     if (kind == SiteKind.rules) return _rules(site, req, scope);
     if (kind == SiteKind.alist) return _library(site, req, scope);
     if (kind == SiteKind.app) return _appFeed(site, req, scope);

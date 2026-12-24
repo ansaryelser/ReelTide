@@ -2,8 +2,11 @@ part of 'core.dart';
 
 typedef Variants = Map<String, ResolvedMedia>;
 
-bool usesPlayApi(J site) =>
-    const {SiteKind.remote, SiteKind.cat}.contains(classify(site));
+bool usesPlayApi(J site) => const {
+  SiteKind.remote,
+  SiteKind.cat,
+  SiteKind.paired,
+}.contains(classify(site));
 
 Map<String, String> returnedHeaders(dynamic value) {
   if (value is String) {
@@ -152,7 +155,12 @@ extension PlaybackLinks on Box {
       }
     }
 
-    if (usesPlayApi(site) && !(site['direct'] == true && web(url))) {
+    if (kind == SiteKind.paired) {
+      final response = await grantFor(
+        site,
+      ).invoke('play', {'id': url, 'flag': flag}, scope);
+      unpack(response, '');
+    } else if (usesPlayApi(site) && !(site['direct'] == true && web(url))) {
       final base = siteBase(site);
       final cat = kind == SiteKind.cat;
       final endpoint = cat

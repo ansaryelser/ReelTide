@@ -1,5 +1,7 @@
 param(
     [string]$Flutter = 'flutter',
+    [string]$Dart = 'dart',
+    [string]$OutputDirectory,
     [switch]$SkipBuild
 )
 $ErrorActionPreference = 'Stop'
@@ -33,14 +35,32 @@ try {
         Copy-Item -LiteralPath $doc -Destination $stage
     }
 
+    # Separate, opt-in CLI. The player never launches it from a subscription.
+    $tools = Join-Path $stage 'tools'
+    New-Item -ItemType Directory -Path $tools | Out-Null
+    & $Dart compile exe tool/bridge/server.dart -o (Join-Path $tools 'ReelTide-Bridge.exe')
+    if ($LASTEXITCODE -ne 0) { throw 'Bridge build failed' }
+    $bridgeFiles = @('hosts/host.mjs','hosts/host.py','hosts/Host.java',
+                     'samples/media.mjs','samples/media.py','samples/Sample.java')
+    foreach ($dir in 'hosts','samples') {
+        New-Item -ItemType Directory -Path (Join-Path $tools $dir) | Out-Null
+    }
+    foreach ($file in $bridgeFiles) {
+        Copy-Item -LiteralPath (Join-Path 'tool/bridge' $file) -Destination (Join-Path $tools $file)
+    }
+    Copy-Item -LiteralPath 'docs/devices.md' -Destination $tools
+    $binary += 'tools/ReelTide-Bridge.exe'
     $name = 'ReelTide-Windows-x64.zip'
-    $output = Join-Path $project $name
+    if (-not $OutputDirectory) { $OutputDirectory = $project }
+    New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+    $output = Join-Path $OutputDirectory $name
     $tmp = Join-Path $project ('build\' + $name)
     Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $tmp -CompressionLevel Optimal -Force
     $zip = [System.IO.Compression.ZipFile]::OpenRead($tmp)
     try {
         $entries = $zip.Entries.FullName -replace '\\','/'
-        $required = $binary + @(
+        $required = $binary + @($bridgeFiles | ForEach-Object { "tools/$_" }) + @(
+            'tools/devices.md',
             'data/app.so','data/icudtl.dat','data/flutter_assets/assets/public-sources.json',
             'data/flutter_assets/NOTICES.Z', 'LICENSE', 'START-HERE.txt', 'third-party.md'
         )

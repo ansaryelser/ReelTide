@@ -13,6 +13,7 @@ import 'package:lpinyin/lpinyin.dart';
 part 'adapters.dart';
 part 'audit.dart';
 part 'broadcast.dart';
+part 'bridge.dart';
 part 'bundles.dart';
 part 'guide.dart';
 part 'media_links.dart';
@@ -147,7 +148,9 @@ class Box {
   late File file;
   List<J> get sources => maps(data['sources']);
   List<J> get active => sources.where((s) => s['enabled'] != false).toList();
-  List<J> get sites => [
+  final _grants = <String, DeviceGrant>{};
+  List<J> get sites => connectedSites;
+  List<J> get unpairedSites => [
     for (final s in maps(data['mySites']))
       {
         ...s,
@@ -174,15 +177,19 @@ class Box {
       .toList();
   List<J> get cms => enabled
       .where(
-        (s) =>
-            classify(s) != SiteKind.html || str(s['rules']?['home']).isNotEmpty,
+        (s) => classify(s) == SiteKind.paired
+            ? _grants[s['uid']]?.actions.contains('home') == true
+            : classify(s) != SiteKind.html ||
+                  str(s['rules']?['home']).isNotEmpty,
       )
       .toList();
   List<J> get sections {
     final catalogue = cms;
     final result = <J>[
       for (final s in catalogue.where(
-        (e) => e['manual'] == true && e['home'] == true,
+        (e) =>
+            (e['manual'] == true || e['source'] == 'device') &&
+            e['home'] == true,
       ))
         {'title': s['name'], 'site': s},
     ];
@@ -213,6 +220,7 @@ class Box {
   int _size = 0, _epoch = 0;
   int get cachedCount => _cache.length;
   void invalidate() {
+    _expireGrants();
     _epoch++;
     titleIndex.clear();
     _cache.clear();
@@ -490,6 +498,7 @@ class Box {
     bool force = false,
   }) async {
     scope?.check();
+    if (site['_paired'] is _PairId) grantFor(site);
     final req = FeedRequest(wd, t, ids, pg, categories);
     final key = jsonEncode([site['uid'] ?? site['api'], req.query, categories]);
     final now = DateTime.now();

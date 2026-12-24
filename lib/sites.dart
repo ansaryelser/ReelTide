@@ -320,6 +320,25 @@ class _Sites extends State<Sites> {
                               ),
                             ),
                             gap,
+                            if ([
+                              SiteKind.script,
+                              SiteKind.rules,
+                              SiteKind.paired,
+                            ].contains(classify(s)))
+                              IconButton(
+                                tooltip: '配对服务',
+                                onPressed: busy
+                                    ? null
+                                    : () => openDevices(
+                                        context,
+                                        widget.refresh,
+                                        site: s,
+                                      ),
+                                icon: const Icon(
+                                  Icons.devices_outlined,
+                                  size: 19,
+                                ),
+                              ),
                             if (active.contains(id))
                               IconButton(
                                 tooltip: '分步体检',

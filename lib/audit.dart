@@ -8,7 +8,8 @@ class RequestTrace {
   int? status, latency;
   int bytes = 0;
   String type = '';
-  RequestTrace(String method) : method = method == 'POST' ? 'POST' : 'GET';
+  RequestTrace(String method)
+    : method = const {'POST', 'WS'}.contains(method) ? method : 'GET';
   void receive(HttpClientResponse response) {
     status = response.statusCode;
     latency = _clock.elapsedMilliseconds;

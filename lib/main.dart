@@ -34,6 +34,7 @@ part 'live_import.dart';
 part 'channel_panel.dart';
 part 'sites.dart';
 part 'audit_page.dart';
+part 'devices.dart';
 part 'source_form.dart';
 
 final box = Box();

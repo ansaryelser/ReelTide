@@ -356,6 +356,12 @@ class _Settings extends State<Settings> {
           child: label('我的订阅  ·  ${box.sources.length}', bold: true, size: 16),
         ),
         btn(
+          '配对服务',
+          busy ? null : () => openDevices(context, widget.refresh),
+          icon: Icons.devices_outlined,
+        ),
+        const SizedBox(width: 10),
+        btn(
           '站点体检',
           busy ? null : () => openAudit(context),
           icon: Icons.monitor_heart_outlined,
