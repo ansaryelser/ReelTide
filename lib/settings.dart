@@ -15,6 +15,8 @@ class _Settings extends State<Settings> {
       'timeout': '15',
       'ua': defaultAgent,
       'intro': '0',
+      'subtitleApi': '',
+      'commentApi': '',
       'outro': '0',
       'external': '',
       'endpoint': '',
@@ -177,6 +179,14 @@ class _Settings extends State<Settings> {
       if (value == null || value < 0 || value > 600) {
         setState(() => section = 1);
         toast('片头和片尾应为 0–600 秒');
+        return;
+      }
+    }
+    for (final k in ['subtitleApi', 'commentApi']) {
+      final value = fields[k]!.text.trim();
+      if (value.isNotEmpty && !web(value)) {
+        setState(() => section = 1);
+        toast('字幕与弹幕接口须为 HTTP(S) 地址');
         return;
       }
     }
@@ -407,6 +417,24 @@ class _Settings extends State<Settings> {
           ),
           gap,
           label('留空时会在常见安装目录中查找 VLC、PotPlayer 或 mpv。', color: grey),
+        ],
+      ),
+    ),
+    gap,
+    panel(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          label('字幕与弹幕匹配', size: 16, bold: true),
+          gap,
+          label(
+            '可留空。支持 {title}、{episode}、{number}、{year}、{season}。仅点击在线匹配并确认后发送。',
+            color: grey,
+          ),
+          gap,
+          field('subtitleApi', '字幕接口模板'),
+          gap,
+          field('commentApi', '弹幕接口模板'),
         ],
       ),
     ),

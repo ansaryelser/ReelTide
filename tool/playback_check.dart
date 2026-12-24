@@ -155,6 +155,35 @@ Future<void> main() async {
     await until('hold to speed up', () => player.state.rate == 2);
     view.hold(false);
     await until('release speed', () => player.state.rate == 1);
+    final dynamic timed = view.textTracks;
+    final subtitle = File(
+      '${dir.path}/fixture.srt',
+    )..writeAsStringSync('1\n00:00:00,000 --> 00:00:09,000\nLocal caption\n\n');
+    await timed.setTrack(
+      SubtitleTrack.uri(subtitle.uri.toString(), title: '本地字幕'),
+      remember: true,
+    );
+    await until(
+      'load subtitle',
+      () => timed.external != null && player.state.tracks.subtitle.length > 2,
+    );
+    await timed.delay(100);
+    final rawDelay = await (player.platform as NativePlayer).getProperty(
+      'sub-delay',
+    );
+    if (double.tryParse(rawDelay) != 0.1) {
+      fail('incorrect subtitle delay $rawDelay');
+    }
+    log('OK 100 ms subtitle offset');
+    await timed.add('本地', '<i><d p="1,1,25,16777215">海风</d></i>', () => true);
+    view.panelAt(3);
+    await WidgetsBinding.instance.endOfFrame;
+    await until(
+      'comment overlay',
+      () => timed.enabled == true && timed.shown.length == 1,
+    );
+    view.panelAt(2);
+    await WidgetsBinding.instance.endOfFrame;
     state.switchLine(1);
     await until(
       'HLS resume',
@@ -172,6 +201,9 @@ Future<void> main() async {
           player.state.position.inSeconds >= 1,
     );
     await player.pause();
+    if (timed.shown.isNotEmpty || timed.external != null) {
+      fail('stale tracks after episode switch');
+    }
     await until(
       'next saved',
       () => box.find('history', v)?['episode'] == 'EP2',

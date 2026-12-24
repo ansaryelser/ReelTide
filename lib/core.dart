@@ -7,6 +7,7 @@ import 'package:html/parser.dart' as html;
 import 'package:xml/xml.dart';
 import 'package:lpinyin/lpinyin.dart';
 
+part 'comments.dart';
 part 'playback.dart';
 part 'requests.dart';
 part 'search.dart';

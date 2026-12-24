@@ -41,6 +41,11 @@ class _PlayerViewState extends State<_PlayerView> {
   final subscriptions = <StreamSubscription>[];
   final speeds = const [.5, .75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0];
   final dockScroll = ScrollController();
+  late final textTracks = _TimedText(this);
+  BuildContext get routeContext => context;
+  void redraw(VoidCallback fn) {
+    if (mounted) setState(fn);
+  }
 
   @override
   void initState() {
@@ -74,7 +79,11 @@ class _PlayerViewState extends State<_PlayerView> {
   @override
   void didUpdateWidget(covariant _PlayerView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (s.started && s.active && textTracks.loaded != s.generation) {
+      unawaited(textTracks.apply(s.generation));
+    }
     if (lastOpen != s.generation) {
+      textTracks.changed();
       lastOpen = s.generation;
       tap?.cancel();
       holding = scrubbing = false;
@@ -102,6 +111,7 @@ class _PlayerViewState extends State<_PlayerView> {
     tap?.cancel();
     focus.dispose();
     dockScroll.dispose();
+    textTracks.dispose();
     super.dispose();
   }
 
@@ -330,6 +340,8 @@ class _PlayerViewState extends State<_PlayerView> {
           fullscreen();
         case LogicalKeyboardKey.keyM:
           mute();
+        case LogicalKeyboardKey.keyD:
+          if (!mini) textTracks.toggle();
         case LogicalKeyboardKey.keyZ:
           zoom();
         case LogicalKeyboardKey.keyB:
@@ -702,6 +714,14 @@ class _PlayerViewState extends State<_PlayerView> {
                     tip: '切换线路',
                     max: (width * .17).clamp(85, 185),
                   ),
+                if (!small)
+                  icon(
+                    textTracks.enabled
+                        ? Icons.subtitles_rounded
+                        : Icons.subtitles_outlined,
+                    '显示或匹配弹幕  D',
+                    textTracks.toggle,
+                  ),
                 if (!s.live) rate,
                 toolText(
                   s.live ? '频道' : '选集',
@@ -836,6 +856,11 @@ class _PlayerViewState extends State<_PlayerView> {
               ),
               if (s.adjusting || s.error.isNotEmpty)
                 const ColoredBox(color: Colors.black),
+              if (!mini &&
+                  s.started &&
+                  textTracks.enabled &&
+                  textTracks.shown.isNotEmpty)
+                _BulletLayer(player, textTracks.shown, textTracks.prefs),
               gesture(b.maxWidth),
               status(),
               if (message.isNotEmpty || preview != null)
@@ -1101,6 +1126,7 @@ class _PlayerViewState extends State<_PlayerView> {
               ),
           ],
         ),
+        textTracks.subtitles(),
         setting('外部播放', Icons.open_in_new_rounded, s.external),
         setting('复制播放地址', Icons.link_rounded, copyLink),
         Divider(color: edge),
@@ -1117,7 +1143,7 @@ class _PlayerViewState extends State<_PlayerView> {
   }
 
   Widget drawer() {
-    final tabs = [s.live ? '频道' : '选集', '线路', '设置'];
+    final tabs = [s.live ? '频道' : '选集', '线路', '设置', '弹幕'];
     return Material(
       color: surface,
       child: Column(
@@ -1152,6 +1178,7 @@ class _PlayerViewState extends State<_PlayerView> {
             child: switch (tabIndex) {
               0 => episodePanel(),
               1 => routePanel(),
+              3 => textTracks.bullets(),
               _ => playerSettings(),
             },
           ),
