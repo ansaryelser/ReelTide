@@ -81,6 +81,7 @@ extension PlaybackLinks on Box {
     final site = video?['site'] is J
         ? video!['site'] as J
         : <String, dynamic>{};
+    _checkSite(site);
     final kind = classify(site);
     var url = ep.url;
     var extra = <String, String>{};

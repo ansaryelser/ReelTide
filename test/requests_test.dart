@@ -106,4 +106,47 @@ void main() {
       expect(hits, ['/hang', '/other']);
     },
   );
+
+  test('停用站点仅取消对应请求，旧页面不能复用该站授权或影片缓存', () async {
+    box.data = {
+      'sources': [
+        {
+          'path': 'fixture',
+          'sites': [
+            {'api': '$origin/hang', 'name': '等待', 'key': 'a'},
+            {'api': '$origin/other', 'name': '正常', 'key': 'b'},
+          ],
+        },
+      ],
+    };
+    final first = box.enabled.first, other = box.enabled.last;
+    final scope = RequestScope();
+    expect(identical(box.enabled, box.enabled), isTrue);
+    final slow = box.fetch(first, scope: scope);
+    final failed = expectLater(slow, throwsA(isA<RequestCancelled>()));
+    await requested.future;
+    box.data['disabled'] = [first['uid']];
+    box.invalidate();
+    await failed.timeout(const Duration(seconds: 2));
+    expect(scope.cancelled, isFalse);
+    expect(box.enabled.single['uid'], other['uid']);
+    expect(box.sections.single['site']['uid'], other['uid']);
+    expect((await box.fetch(other, scope: scope))['list'], isEmpty);
+    await expectLater(box.fetch(first), throwsFormatException);
+    await expectLater(
+      box.media(
+        (name: '第一集', url: '$origin/file'),
+        null,
+        {'site': first},
+        '线路',
+      ),
+      throwsFormatException,
+    );
+    box.data['sources'][0]['sites'][1]['api'] = '$origin/new';
+    box.invalidate();
+    await expectLater(box.fetch(other), throwsFormatException);
+    expect((await box.fetch(box.enabled.single))['list'], isEmpty);
+    expect(hits, ['/hang', '/other', '/new']);
+    scope.cancel();
+  });
 }

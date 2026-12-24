@@ -114,6 +114,7 @@ void main() {
       await expectLater(box.pairDevice(url, code), throwsA(isA<Exception>()));
       final site = box.enabled.single;
       expect(classify(site), SiteKind.paired);
+      expect(box.sections, isEmpty);
       expect(usesPlayApi(site), isTrue);
       expect(searchSites([site], SearchRange.all, ''), hasLength(1));
       await box.fetch(site);

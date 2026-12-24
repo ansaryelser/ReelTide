@@ -35,6 +35,7 @@ class _Sites extends State<Sites> {
         s,
         wd: classify(s) == SiteKind.html && !off(s['searchable']) ? '电影' : '',
         scope: tasks,
+        allowDisabled: true,
         force: true,
       );
       final count = maps(res['list']).length;

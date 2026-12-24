@@ -22,6 +22,7 @@ part 'vod_playlist.dart';
 part 'collection.dart';
 part 'comments.dart';
 part 'cast.dart';
+part 'catalogue.dart';
 part 'playback.dart';
 part 'requests.dart';
 part 'rules.dart';
@@ -153,7 +154,9 @@ class Box {
   List<J> get sources => maps(data['sources']);
   List<J> get active => sources.where((s) => s['enabled'] != false).toList();
   final _grants = <String, DeviceGrant>{};
-  List<J> get sites => connectedSites;
+  _SiteIndex? _siteIndex;
+  final _pendingSites = <RequestScope, _PendingSite>{};
+  List<J> get sites => _index.sites;
   List<J> get unpairedSites => [
     for (final s in maps(data['mySites']))
       {
@@ -172,51 +175,9 @@ class Box {
           'name': a['name'] ?? a['key'] ?? a['api'],
         },
   ];
-  List<J> get enabled => sites
-      .where(
-        (s) =>
-            siteIssue(s) == null &&
-            !(data['disabled'] as List? ?? []).contains(s['uid']),
-      )
-      .toList();
-  List<J> get cms => enabled
-      .where(
-        (s) => classify(s) == SiteKind.paired
-            ? _grants[s['uid']]?.actions.contains('home') == true
-            : classify(s) != SiteKind.html ||
-                  str(s['rules']?['home']).isNotEmpty,
-      )
-      .toList();
-  List<J> get sections {
-    final catalogue = cms;
-    final result = <J>[
-      for (final s in catalogue.where(
-        (e) =>
-            (e['manual'] == true || e['source'] == 'device') &&
-            e['home'] == true,
-      ))
-        {'title': s['name'], 'site': s},
-    ];
-    for (final src in active) {
-      final ss = catalogue.where((a) => a['source'] == src['path']);
-      final cfg = src['tvboxDesktop'];
-      final rows = maps(
-        cfg is Map && cfg['home'] is Map ? cfg['home']['sections'] : null,
-      );
-      for (final r in rows) {
-        final site = ss
-            .where((a) => [a['key'], a['name']].contains(r['site']))
-            .firstOrNull;
-        if (site != null) result.add({...r, 'site': site});
-      }
-      if (rows.isEmpty) {
-        for (final s in ss) {
-          result.add({'title': "${s['name']} · 最近更新", 'site': s});
-        }
-      }
-    }
-    return result;
-  }
+  List<J> get enabled => _index.enabled;
+  List<J> get cms => _index.cms;
+  List<J> get sections => _index.sections;
 
   final _cache = <String, ({DateTime expires, J value, int size})>{};
   final _loading = <String, Future<J>>{};
@@ -225,6 +186,7 @@ class Box {
   int get cachedCount => _cache.length;
   void invalidate() {
     _expireGrants();
+    _stopRemovedSites();
     _epoch++;
     titleIndex.clear();
     _cache.clear();
@@ -491,9 +453,10 @@ class Box {
     bool categories = false,
     RequestScope? scope,
     bool force = false,
+    bool allowDisabled = false,
   }) async {
     scope?.check();
-    if (site['_paired'] is _PairId) grantFor(site);
+    _checkSite(site, allowDisabled: allowDisabled);
     final req = FeedRequest(wd, t, ids, pg, categories);
     final key = jsonEncode([site['uid'] ?? site['api'], req.query, categories]);
     final now = DateTime.now();
@@ -517,7 +480,7 @@ class Box {
     final epoch = _epoch;
     late final Future<J> future;
     Future<J> run() async {
-      final result = await _feed(site, req, scope);
+      final result = await _readSite(site, req, scope, allowDisabled);
       scope?.check();
       final obj = result.data, url = result.base;
       obj['list'] = [
@@ -587,9 +550,7 @@ class Box {
   }
 
   Future<J> details(J item, {bool force = false, RequestScope? scope}) async {
-    final site = enabled
-        .where((s) => s['uid'] == item['site']['uid'])
-        .firstOrNull;
+    final site = _index.playable[item['site']['uid']];
     if (site == null && item['site']['source'] != null) {
       throw Exception('此站点已停用或移除');
     }
