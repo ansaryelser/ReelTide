@@ -1,7 +1,8 @@
 part of 'core.dart';
 
+final _stationDelimiters = RegExp(r'[\s\-_.]');
 String stationKey(String s) =>
-    s.toLowerCase().replaceAll(RegExp(r'[\s\-_.]'), '');
+    s.toLowerCase().replaceAll(_stationDelimiters, '');
 String timeOf(DateTime t) =>
     '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
@@ -37,6 +38,8 @@ class Programme {
 class ProgrammeGuide {
   final _data = <String, List<Programme>>{};
   final _keys = <(String, int)>{};
+  final _changed = <String>{};
+  int revision = 0;
   bool get empty => _data.isEmpty;
   void add(String name, Programme p) {
     final k = stationKey(name);
@@ -47,15 +50,19 @@ class ProgrammeGuide {
       return;
     }
     (_data[k] ??= []).add(p);
+    _changed.add(k);
+    revision++;
   }
 
   void order() {
-    for (final list in _data.values) {
-      list.sort((a, b) => a.start.compareTo(b.start));
+    for (final key in _changed) {
+      _data[key]!.sort((a, b) => a.start.compareTo(b.start));
     }
+    _changed.clear();
   }
 
   void merge(ProgrammeGuide other) {
+    if (identical(other, this)) return;
     for (final e in other._data.entries) {
       for (final p in e.value) {
         add(e.key, p);
@@ -71,8 +78,14 @@ class ProgrammeGuide {
     String id = '',
     DateTime? time,
   }) {
+    return airing(forStation(name, id: id), time: time);
+  }
+
+  static ({Programme? now, Programme? next}) airing(
+    List<Programme> list, {
+    DateTime? time,
+  }) {
     final clock = time ?? DateTime.now();
-    final list = forStation(name, id: id);
     var lo = 0, hi = list.length;
     while (lo < hi) {
       final mid = (lo + hi) ~/ 2;
@@ -89,7 +102,7 @@ class ProgrammeGuide {
   }
 }
 
-ProgrammeGuide parseGuide(String text) {
+ProgrammeGuide parseGuide(String text, {String fallbackChannel = ''}) {
   final guide = ProgrammeGuide();
   final raw = text.trimLeft();
   if (raw.startsWith('<')) {
@@ -192,7 +205,7 @@ ProgrammeGuide parseGuide(String text) {
       }
     }
 
-    read(jsonDecode(raw), '', '', 0);
+    read(jsonDecode(raw), fallbackChannel, '', 0);
   }
   if (guide.empty) throw const FormatException('未识别到节目单');
   guide.order();
@@ -213,8 +226,7 @@ String? replayUrl(
   }
   final start = p.start.millisecondsSinceEpoch ~/ 1000,
       end = p.end.millisecondsSinceEpoch ~/ 1000;
-  var url = template;
-  for (final e in {
+  final values = {
     'utcend': end,
     'utc': start,
     'start': start,
@@ -222,10 +234,29 @@ String? replayUrl(
     'duration': end - start,
     'lutc': now.millisecondsSinceEpoch ~/ 1000,
     'offset': now.millisecondsSinceEpoch ~/ 1000 - start,
-  }.entries) {
-    url = url
-        .replaceAll('\$${e.key}', e.value.toString())
-        .replaceAll('{${e.key}}', e.value.toString());
-  }
-  return web(url) && url != template && !url.contains('{') ? url : null;
+    'timestamp': now.millisecondsSinceEpoch ~/ 1000,
+    'Y': p.start.year.toString().padLeft(4, '0'),
+    'm': p.start.month.toString().padLeft(2, '0'),
+    'd': p.start.day.toString().padLeft(2, '0'),
+    'H': p.start.hour.toString().padLeft(2, '0'),
+    'M': p.start.minute.toString().padLeft(2, '0'),
+    'S': p.start.second.toString().padLeft(2, '0'),
+  };
+  var valid = true;
+  final url = template.replaceAllMapped(_timeKey, (m) {
+    final key = m[1] ?? m[2]!;
+    final value = values[key];
+    if (value == null) {
+      valid = false;
+      return '';
+    }
+    return value.toString();
+  });
+  return valid && web(url) && url != template && !url.contains('{')
+      ? url
+      : null;
 }
+
+final _timeKey = RegExp(
+  r'\$?\{(\w+)\}|\$(utcend|utc|start|end|duration|lutc|offset|timestamp)\b',
+);

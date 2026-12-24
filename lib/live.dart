@@ -31,7 +31,7 @@ class _Live extends State<Live> {
   void initState() {
     super.initState();
     guideTimer = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted && !directory.guide.empty) setState(() {});
+      if (mounted && directory.hasGuide) setState(() {});
     });
     load();
   }
@@ -104,21 +104,21 @@ class _Live extends State<Live> {
       }
       if (!groups.containsKey(group)) group = groups.keys.firstOrNull ?? '';
     });
-    final schedules = <String>{
-      ...merged.schedules.where((s) => !s.contains('{')),
-      for (final source in lists)
-        if (str(source['epg']).isNotEmpty && !web(str(source['epg'])))
-          str(source['epg']),
-    };
-    await batch(schedules, (url) async {
+    final schedules = merged.feeds.where((f) => !f.perStation);
+    await batch(schedules, (feed) async {
       if (!mounted || scope.cancelled) return;
       try {
-        final parsed = await _readGuide(url, scope, local: !web(url));
+        final parsed = await _readGuide(
+          feed.url(),
+          scope,
+          local: feed.local,
+          headers: feed.headers,
+        );
         if (mounted && !scope.cancelled) {
-          setState(() => merged.guide.merge(parsed));
+          setState(() => feed.guide.merge(parsed));
         }
       } catch (_) {
-        if (mounted && !scope.cancelled && merged.guide.empty) {
+        if (mounted && !scope.cancelled && !merged.hasGuide) {
           setState(() => error = [...failures, '部分节目单未能加载，直播仍可使用'].join('\n'));
         }
       }
@@ -291,7 +291,7 @@ class _Live extends State<Live> {
     ),
   );
   Widget station(Broadcast item, bool favorite) {
-    final current = directory.guide.upcoming(item.lookup, id: item.id);
+    final current = item.upcoming();
     final preview = previews[item.key];
     final fastest = latency[item.urls[item.preferred(latency, health)]];
     final ok = item.urls.where((u) => health[u] == true).length;
@@ -332,6 +332,10 @@ class _Live extends State<Live> {
                         : web(item.logo)
                         ? Image.network(
                             item.logo,
+                            headers: {
+                              ...box.headers(item.logo),
+                              ...item.headersFor(item.logo),
+                            },
                             cacheWidth: 225,
                             fit: BoxFit.contain,
                             errorBuilder: (_, _, _) =>
@@ -621,7 +625,7 @@ class _Live extends State<Live> {
                                         maxCrossAxisExtent: images ? 260 : 222,
                                         mainAxisExtent:
                                             (images ? 102.0 : 0) +
-                                            (directory.guide.empty ? 76 : 104),
+                                            (!directory.hasGuide ? 76 : 104),
                                         crossAxisSpacing: 10,
                                         mainAxisSpacing: 10,
                                       ),

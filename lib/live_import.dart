@@ -9,7 +9,9 @@ class _LiveImport extends StatefulWidget {
 class _LiveImportState extends State<_LiveImport> {
   final name = TextEditingController(),
       address = TextEditingController(),
-      epg = TextEditingController();
+      epg = TextEditingController(),
+      headers = TextEditingController();
+  String headerOrigin = '';
   int kind = 0, edit = -1;
   bool busy = false, changed = false;
   RequestScope? request;
@@ -18,7 +20,7 @@ class _LiveImportState extends State<_LiveImport> {
   @override
   void dispose() {
     request?.cancel();
-    for (final c in [name, address, epg]) {
+    for (final c in [name, address, epg, headers]) {
       c.dispose();
     }
     super.dispose();
@@ -36,6 +38,10 @@ class _LiveImportState extends State<_LiveImport> {
           ? 1
           : 0;
       address.text = str(item['url'] ?? item['file'] ?? item['text']);
+      headerOrigin = kind == 0 && web(address.text)
+          ? Uri.parse(address.text).origin
+          : '';
+      headers.text = item['headers'] is J ? jsonEncode(item['headers']) : '';
       error = '';
     });
   }
@@ -65,7 +71,23 @@ class _LiveImportState extends State<_LiveImport> {
       setState(() => error = '直播列表超过 16 MB');
       return;
     }
+    Map<String, String> extra = const {};
+    if (kind == 0 && headers.text.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(headers.text);
+        extra = requestHeaders(decoded);
+        if (decoded is! J ||
+            decoded.length != extra.length ||
+            decoded.values.any((v) => v is! String)) {
+          throw const FormatException();
+        }
+      } on FormatException {
+        setState(() => error = '请求头需为 JSON 对象，键和值均为文本，不能包含无效或受限字段');
+        return;
+      }
+    }
     final draft = <String, dynamic>{
+      if (extra.isNotEmpty) 'headers': extra,
       'name': name.text.trim().isEmpty
           ? '自定义列表 ${edit >= 0 ? edit + 1 : entries.length + 1}'
           : name.text.trim(),
@@ -175,6 +197,8 @@ class _LiveImportState extends State<_LiveImport> {
                         setState(() {
                           kind = i;
                           address.clear();
+                          headerOrigin = '';
+                          headers.clear();
                         });
                       }
                     }),
@@ -191,6 +215,18 @@ class _LiveImportState extends State<_LiveImport> {
                 controller: address,
                 enabled: !busy,
                 maxLines: kind == 2 ? 4 : 1,
+                onChanged: (raw) {
+                  if (kind != 0) return;
+                  final value = raw.trim();
+                  final origin = web(value) ? Uri.parse(value).origin : '';
+                  if (origin != headerOrigin) {
+                    if (headers.text.isNotEmpty) {
+                      headers.clear();
+                      setState(() => error = '地址来源已更改，请重新填写请求头');
+                    }
+                    headerOrigin = origin;
+                  }
+                },
                 decoration: InputDecoration(
                   labelText: kind == 0
                       ? '列表网址'
@@ -219,6 +255,20 @@ class _LiveImportState extends State<_LiveImport> {
                   ),
                 ),
               ),
+              if (kind == 0) ...[
+                gap,
+                TextField(
+                  controller: headers,
+                  enabled: !busy,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: const InputDecoration(
+                    labelText: '请求头（选填，JSON）',
+                    hintText: '{"User-Agent":"MyPlayer"}',
+                    helperText: '自定义请求头以明文保存在本机。跨域时只沿用 User-Agent。',
+                  ),
+                ),
+              ],
               const SizedBox(height: 9),
               label(
                 '仅导入可信来源。列表内容和地址保存在本机。加载时会访问远程列表、台标和节目单。',

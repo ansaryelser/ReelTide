@@ -4,11 +4,14 @@ Future<ProgrammeGuide> _readGuide(
   String path,
   RequestScope scope, {
   bool local = false,
+  Map<String, String> headers = const {},
+  String channel = '',
 }) async {
   final String raw;
   if (web(path)) {
     raw = await box.get(
       path,
+      extra: headers,
       gzipFile: Uri.parse(path).path.toLowerCase().endsWith('.gz'),
       scope: scope,
       limit: 48000000,
@@ -30,11 +33,14 @@ Future<ProgrammeGuide> _readGuide(
   }
   scope.check();
   final result = raw.length > 90000
-      ? await compute(parseGuide, raw)
-      : parseGuide(raw);
+      ? await compute(_guideFromText, (raw, channel))
+      : parseGuide(raw, fallbackChannel: channel);
   scope.check();
   return result;
 }
+
+ProgrammeGuide _guideFromText((String, String) data) =>
+    parseGuide(data.$1, fallbackChannel: data.$2);
 
 class LiveTuner {
   final List<Broadcast> channels;
@@ -88,7 +94,6 @@ class _ChannelPanel extends StatefulWidget {
 class _ChannelPanelState extends State<_ChannelPanel> {
   LiveTuner get unit => widget.state.tuner!;
   Broadcast get current => unit.current;
-  ProgrammeGuide get guide => unit.directory.guide;
   Timer? timer;
   RequestScope? request;
   late String previous = current.key;
@@ -102,7 +107,12 @@ class _ChannelPanelState extends State<_ChannelPanel> {
   void initState() {
     super.initState();
     timer = Timer.periodic(const Duration(seconds: 20), (_) {
-      if (mounted) setState(() {});
+      if (!mounted) return;
+      if (!loading &&
+          current.listings.any((l) => l.needsLoad(DateTime.now()))) {
+        pull();
+      }
+      setState(() {});
     });
     pull();
   }
@@ -122,20 +132,21 @@ class _ChannelPanelState extends State<_ChannelPanel> {
     final scope = request = RequestScope();
     notice = '';
     loading = false;
-    final templates = unit.directory.schedules.where((e) => e.contains('{'));
-    if (templates.isEmpty) return;
-    loading = true;
     final now = DateTime.now();
-    for (final endpoint in templates) {
-      final url = endpoint
-          .replaceAll('{name}', Uri.encodeComponent(current.lookup))
-          .replaceAll('{channel}', Uri.encodeComponent(current.lookup))
-          .replaceAll('{id}', Uri.encodeComponent(current.id))
-          .replaceAll('{date}', now.toIso8601String().substring(0, 10));
+    final pending = current.listings.where((l) => l.needsLoad(now));
+    if (pending.isEmpty) return;
+    loading = true;
+    for (final item in pending) {
       try {
-        final data = await _readGuide(url, scope);
+        final data = await _readGuide(
+          item.url(now),
+          scope,
+          headers: item.feed.headers,
+          channel: item.id.isEmpty ? item.name : item.id,
+        );
         if (!mounted || scope.cancelled) return;
-        guide.merge(data);
+        item.feed.guide.merge(data);
+        item.loaded = now;
       } catch (_) {
         if (!mounted || scope.cancelled) return;
         notice = '节目单加载失败，仍可收看直播';
@@ -161,7 +172,7 @@ class _ChannelPanelState extends State<_ChannelPanel> {
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
-    final picks = guide.upcoming(current.lookup, id: current.id, time: now);
+    final picks = current.upcoming(now);
     final groups = unit.channels.map((e) => e.group).toSet();
     final available = unit.channels
         .where(
@@ -170,7 +181,7 @@ class _ChannelPanelState extends State<_ChannelPanel> {
               : titleIndex.matches(item.name, filter),
         )
         .toList();
-    final programmes = guide.forStation(current.lookup, id: current.id);
+    final programmes = current.programmes;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -300,9 +311,7 @@ class _ChannelPanelState extends State<_ChannelPanel> {
               itemBuilder: (c, i) {
                 final item = available[i];
                 final selected = current.key == item.key;
-                final onNow = guide
-                    .upcoming(item.lookup, id: item.id, time: now)
-                    .now;
+                final onNow = item.upcoming(now).now;
                 return ListTile(
                   selected: selected,
                   dense: true,

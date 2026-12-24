@@ -623,7 +623,7 @@ class _Watch extends State<Watch> {
                   url: item.url,
                   headers: {
                     ...box.headers(item.url),
-                    ...?tuner?.current.headers[item.url],
+                    ...?tuner?.current.headersFor(item.url),
                   },
                 )
               : reusable
