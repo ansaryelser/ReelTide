@@ -85,7 +85,50 @@ Variants hlsQualities(String raw, String url, Map<String, String> headers) {
   return result;
 }
 
+/// A media proxy streams the result itself. It must be selected by the
+/// viewer, and does not receive the upstream site's private headers.
+bool mediaProxy(J parser) =>
+    str(parser['mode'] ?? parser['type']).toLowerCase() == 'proxy';
+
+String parserEndpoint(J parser, String url) {
+  final base = str(parser['url']);
+  if (!web(base) ||
+      Uri.parse(base).userInfo.isNotEmpty ||
+      Uri.parse(base).hasFragment ||
+      !web(url) ||
+      Uri.parse(url).userInfo.isNotEmpty) {
+    throw const FormatException('解析接口或输入地址无效');
+  }
+  final encoded = Uri.encodeComponent(url);
+  final target = base.contains('{url}')
+      ? base.replaceAll('{url}', encoded)
+      : base + encoded;
+  if (!web(target) || Uri.parse(target).origin != Uri.parse(base).origin) {
+    throw const FormatException('解析接口的目标主机无效');
+  }
+  return target;
+}
+
 extension PlaybackLinks on Box {
+  J? automaticParser(J site, String flag) {
+    if (site['source'] == null ||
+        site['manual'] == true ||
+        classify(site) == SiteKind.paired) {
+      return null;
+    }
+    final source = active.where((e) => e['path'] == site['source']).firstOrNull;
+    if (source == null) return null;
+    return maps(source['parses']).where((p) {
+      if (mediaProxy(p) || str(site['_bundleId']) != str(p['_bundleId'])) {
+        return false;
+      }
+      final tags = p['flags'] ?? (p['ext'] is J ? p['ext']['flag'] : null);
+      if (tags is List) return tags.isEmpty || tags.contains(flag);
+      final text = str(tags);
+      return text.isEmpty || text.split(RegExp(r'[|,，\s]+')).contains(flag);
+    }).firstOrNull;
+  }
+
   Future<ResolvedMedia> _links(
     Episode ep,
     J? parser,
@@ -207,24 +250,21 @@ extension PlaybackLinks on Box {
     }
     scope?.check();
     if (parser == null && parse && playerPage == null) {
-      parser = active.expand((source) => maps(source['parses'])).where((p) {
-        final valid = p['flags'] ?? (p['ext'] is J ? p['ext']['flag'] : null);
-        return valid is! List || valid.isEmpty || valid.contains(flag);
-      }).firstOrNull;
+      parser = automaticParser(site, flag);
     }
     if (parser != null) {
-      final base = str(parser['url']);
-      if (!web(base)) throw const FormatException('解析接口地址无效');
-      final encoded = Uri.encodeComponent(url);
-      final endpoint = base.contains('{url}')
-          ? base.replaceAll('{url}', encoded)
-          : base + encoded;
+      final endpoint = parserEndpoint(parser, url);
+      final supplied = returnedHeaders(parser['header'] ?? parser['headers']);
+      qualities?.clear();
+      if (mediaProxy(parser)) {
+        return (url: endpoint, headers: {...headers(endpoint), ...supplied});
+      }
       var finalPage = endpoint;
       final raw = await get(
         endpoint,
         resolved: (url) => finalPage = url,
         scope: scope,
-        extra: returnedHeaders(parser['header'] ?? parser['headers']),
+        extra: supplied,
       );
       if (raw.trimLeft().startsWith('<')) {
         url = pickMediaPage(raw, finalPage);

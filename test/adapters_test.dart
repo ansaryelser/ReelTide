@@ -260,6 +260,110 @@ void main() {
       throwsFormatException,
     );
   });
+  test('媒体转发必须显式选择，完整地址只编码一次且不携带原站令牌', () async {
+    final source = <String, dynamic>{
+      'path': 'test',
+      'sites': [
+        {
+          'name': '样例',
+          'key': 'a',
+          'api': '$origin/t4',
+          'adapter': 't4',
+          'header': {'Authorization': 'upstream'},
+        },
+      ],
+      'parses': [
+        {
+          'type': 'proxy',
+          'url': 'https://gateway.invalid/video?src={url}',
+          'header': {'x-gateway': 'ok'},
+        },
+        {'name': '限其他线路', 'flags': 'B|C', 'url': 'https://other.invalid/?url='},
+      ],
+    };
+    box.data['sources'] = [source];
+    final site = box.sites.single;
+    final forward = maps(source['parses']).first;
+    expect(box.automaticParser(site, 'A'), isNull);
+    expect(box.automaticParser(site, 'B')?['name'], '限其他线路');
+    expect(mediaProxy(forward), isTrue);
+    final variants = <String, ResolvedMedia>{};
+    final output = await box.media(
+      (name: '1', url: 'item'),
+      forward,
+      {'site': site},
+      'A',
+      qualities: variants,
+    );
+    final uri = Uri.parse(output.url);
+    expect(uri.host, 'gateway.invalid');
+    expect(uri.queryParameters['src'], 'https://media.invalid/a.mp4');
+    expect(output.headers['x-gateway'], 'ok');
+    expect(
+      output.headers.keys.map((k) => k.toLowerCase()),
+      isNot(contains('authorization')),
+    );
+    expect(
+      output.headers.keys.map((k) => k.toLowerCase()),
+      isNot(contains('referer')),
+    );
+    expect(variants, isEmpty);
+    expect(hits.single.url.path, '/t4');
+    const signed = 'https://video.invalid/item?id=2&k=%2B+xyz';
+    expect(
+      Uri.parse(parserEndpoint(forward, signed)).queryParameters['src'],
+      signed,
+    );
+    expect(
+      () => parserEndpoint({'url': 'https://a:b@bad.invalid/?url='}, signed),
+      throwsFormatException,
+    );
+    expect(
+      () => parserEndpoint(forward, 'file:///test'),
+      throwsFormatException,
+    );
+  });
+  test('自动解析按来源隔离，订阅不能用自带字段冒充多仓分区', () async {
+    final result = await box.subscription(
+      jsonEncode({
+        'sites': [
+          {
+            'name': '本仓',
+            'key': 'here',
+            'api': '/t4',
+            'type': 4,
+            '_bundleId': 'spoofed',
+          },
+        ],
+        'parses': [
+          {'name': 'only', 'url': '/here?url=', '_bundleId': 'spoofed'},
+        ],
+        'urls': ['/a', '/nested'],
+      }),
+      '$origin/index',
+    );
+    final other = <String, dynamic>{
+      'path': 'second',
+      'parses': [
+        {'name': 'elsewhere', 'url': '$origin/elsewhere?url='},
+      ],
+    };
+    box.data['sources'] = [
+      other,
+      {...result, 'path': 'first'},
+    ];
+    final sites = box.enabled;
+    expect(sites, hasLength(3));
+    expect(sites.first['_bundleId'], isNull);
+    expect(box.automaticParser(sites.first, 'a')?['name'], 'only');
+    expect(box.automaticParser(sites[1], 'a'), isNull);
+    expect(box.automaticParser(sites.last, 'a'), isNull);
+    expect(sites.last['_bundleId'], isNot(sites[1]['_bundleId']));
+    expect(
+      box.automaticParser({'source': 'second', 'manual': true}, 'a'),
+      isNull,
+    );
+  });
   test('HLS 变体只向同源传递自定义头', () {
     final list = hlsQualities(
       '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=1280x720\nlow/a.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=4800000,RESOLUTION=1920x1080\nhttps://other.invalid/hi.m3u8',

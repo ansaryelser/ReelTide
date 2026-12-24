@@ -1159,11 +1159,26 @@ class _PlayerViewState extends State<_PlayerView> {
         ),
       if (!s.live && !s.local && s.parsers.isNotEmpty) ...[
         Divider(color: edge),
-        ListTile(title: label('解析接口', bold: true)),
+        ListTile(title: label('解析与转发', bold: true)),
         for (int i = -1; i < s.parsers.length; i++)
           ListTile(
             selected: i == -1 ? s.parser == null : s.parser == s.parsers[i],
-            title: label(i < 0 ? '自动 / 直连' : s.parsers[i]['name'], max: 1),
+            title: label(
+              i < 0
+                  ? '自动 / 直连'
+                  : str(s.parsers[i]['name']).isEmpty
+                  ? '接口 ${i + 1}'
+                  : s.parsers[i]['name'],
+              max: 1,
+            ),
+            subtitle: i < 0
+                ? null
+                : label(
+                    '${mediaProxy(s.parsers[i]) ? "媒体转发" : "解析"} · ${Uri.tryParse(str(s.parsers[i]['url']))?.host ?? ""}',
+                    max: 1,
+                    color: grey,
+                    size: 12,
+                  ),
             onTap: () => s.selectParser(i),
           ),
       ],

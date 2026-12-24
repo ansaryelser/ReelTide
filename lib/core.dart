@@ -717,7 +717,7 @@ J _configData(J obj, String origin) {
       }
     }
     sites.add({
-      ...s,
+      ...(Map.of(s)..remove('_bundleId')),
       'name': str(s['name']).isEmpty ? key : str(s['name']),
       'key': key,
       'api': api,
@@ -748,7 +748,8 @@ J _configData(J obj, String origin) {
   }
   final parses = [
     for (final p in maps(obj['parses']))
-      if (web(url(p['url']))) {...p, 'url': url(p['url'])},
+      if (web(url(p['url'])))
+        {...(Map.of(p)..remove('_bundleId')), 'url': url(p['url'])},
   ];
   if (sites.isEmpty && lives.isEmpty && parses.isEmpty) {
     throw const FormatException('订阅没有可用的站点、直播或解析接口');

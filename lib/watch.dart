@@ -103,6 +103,16 @@ class _Watch extends State<Watch> {
 
   final parsers = [for (final s in box.active) ...maps(s['parses'])];
   J? parser;
+  J? parserFor(int target) {
+    if (target == line || identical(origin(target), origin(line))) {
+      return parser;
+    }
+    final uid = str(origin(line)?['site']?['uid']);
+    return uid.isNotEmpty && uid == origin(target)?['site']?['uid']
+        ? parser
+        : null;
+  }
+
   String url = '', error = '', status = '';
   int generation = 0;
   bool renderReady = false, userPaused = false;
@@ -461,7 +471,7 @@ class _Watch extends State<Watch> {
       final choices = <String, ResolvedMedia>{};
       final media = await box.media(
         entry,
-        parser,
+        parserFor(next.line),
         origin(next.line),
         routes[next.line].name,
         scope: op,
@@ -640,8 +650,9 @@ class _Watch extends State<Watch> {
     final prev = live || local ? null : box.find('history', widget.video!);
     resumeTarget = restart || live ? 0 : resume ?? resumeSeconds(prev, item);
     final startAt = resumeTarget;
-    final pickedParser = parser;
+    final pickedParser = parserFor(l);
     setState(() {
+      parser = pickedParser;
       ready = started = finished = firstSeekDone = preloading = false;
       userPaused = hold;
       opening = true;
@@ -793,9 +804,24 @@ class _Watch extends State<Watch> {
   }
 
   final viewKey = GlobalKey<_PlayerViewState>();
-  void selectParser(int i) {
+  Future<void> selectParser(int i) async {
+    final selection = i < 0 ? null : parsers[i];
+    if (selection != null) {
+      final id = generation;
+      final host = Uri.tryParse(str(selection['url']))?.host;
+      if (host == null || host.isEmpty) {
+        toast('接口地址不正确');
+        return;
+      }
+      final purpose = mediaProxy(selection) ? '媒体转发' : '解析';
+      final accepted = await confirm(
+        context,
+        '将当前站点的播放地址发送给 $host 进行$purpose？可能包含临时签名。此选择对当前播放页内的同站切集和预取生效，切换站点时恢复自动。',
+      );
+      if (!accepted || !valid(id)) return;
+    }
     nextMedia = null;
-    parser = i < 0 ? null : parsers[i];
+    parser = selection;
     open(line, index, resume: resumePosition, preservePause: true);
   }
 

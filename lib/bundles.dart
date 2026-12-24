@@ -198,6 +198,7 @@ extension Collections on Box {
             final tag = group.isEmpty ? '仓库 $index' : group;
             final keys = <String, String>{};
             final baseKey = sha256.convert(utf8.encode(job.url));
+            String partition(J item) => '$baseKey/${str(item['_bundleId'])}';
             for (final s in maps(sub['sites'])) {
               final key = '$baseKey#${s['key']}';
               keys[str(s['key'])] = key;
@@ -207,6 +208,7 @@ extension Collections on Box {
                 'key': key,
                 'group': s['group'] ?? tag,
                 'collection': tag,
+                '_bundleId': partition(s),
               });
             }
             final nested = sub['tvboxDesktop'];
@@ -216,7 +218,9 @@ extension Collections on Box {
                 if (mapped != null) rows.add({...r, 'site': mapped});
               }
             }
-            parsers.addAll(maps(sub['parses']));
+            for (final p in maps(sub['parses'])) {
+              parsers.add({...p, '_bundleId': partition(p)});
+            }
             live.addAll(maps(sub['lives']));
             headers.addAll(maps(sub['headers']));
             if (sub['warnings'] is List) {
